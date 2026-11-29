@@ -2,9 +2,10 @@ import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, mediaUrl, messageLimit, q, queryClient, setMessageLimit, usePeople, useSession } from "../lib/api";
-import { isGroup, isKeepMemo, unreadBadgeCount } from "../lib/chatList";
-import { noticeFor } from "../lib/notices";
+import { api, mediaUrl, q, queryClient, usePeople, useSession } from "../lib/api";
+import { isGroup, isKeepMemo, unreadBadgeCount, unreadLabel } from "../lib/chatList";
+import { callBubbleLabel, noticeFor, readCall } from "../lib/notices";
+import { useOlder } from "../lib/older";
 import { buildRows } from "../lib/timeline";
 import type { Chat, Message } from "../lib/types";
 import { Avatar } from "./Avatar";
@@ -26,31 +27,8 @@ const cardVariantsReduce = {
   exitChat: { opacity: 0 },
 };
 
-/** Load older stored / LINE history without acknowledging the chat. */
-function usePeekOlder(chatId: string, count: number) {
-  const [state, setState] = useState<"idle" | "loading" | "end" | "error">("idle");
-  useEffect(() => setState("idle"), [chatId]);
-  const busy = useRef(false);
-  const load = useCallback(async () => {
-    if (busy.current) return;
-    busy.current = true;
-    setState("loading");
-    try {
-      const limit = messageLimit(chatId);
-      const grow = count >= limit ? 200 : await api.olderMessages(chatId);
-      if (grow > 0) {
-        setMessageLimit(chatId, Math.max(limit, count) + grow);
-        await queryClient.refetchQueries({ queryKey: ["messages", chatId] });
-        setState("idle");
-      } else setState("end");
-    } catch {
-      setState("error");
-    } finally {
-      busy.current = false;
-    }
-  }, [chatId, count]);
-  return { state, load };
-}
+/** Something else (a menu or dialog) is open and owns Escape. */
+const overlayOpen = () => !!document.querySelector('[role="menu"], [role="dialog"][data-open], [role="alertdialog"]');
 
 function peekLabel(m: Message): string {
   switch (m.contentType) {
@@ -64,8 +42,10 @@ function peekLabel(m: Message): string {
       return "สติกเกอร์";
     case "CONTACT":
       return `ผู้ติดต่อ: ${m.metadata.displayName ?? ""}`;
-    case "CALL":
-      return "สายเรียกเข้า";
+    case "CALL": {
+      const call = readCall(m);
+      return call ? callBubbleLabel(call, m.mine) : "การโทร";
+    }
     case "FLEX":
       return m.metadata.ALT_TEXT || "การ์ด";
     case "RICH":
@@ -112,12 +92,19 @@ export function ChatPeek({
   anchor,
   onClose,
   onOpen,
+  onAdjacent,
+  autoFocus = false,
 }: {
   chat: Chat;
   /** List column element — peek sits just to its right. */
   anchor: HTMLElement | null;
   onClose: () => void;
   onOpen: () => void;
+  /** ↑/↓ while the peek (or list) has focus. */
+  onAdjacent?: (dir: 1 | -1) => void;
+  /** Focus the card so Space/Enter work after a keyboard open; leave the
+   *  composer alone when opened with the eye or context menu. */
+  autoFocus?: boolean;
 }) {
   const reduce = useReducedMotion();
   const session = useSession();
@@ -127,24 +114,25 @@ export function ChatPeek({
   const group = isGroup(chat);
   const unread = unreadBadgeCount(chat);
   const { data: messages = [], isPending, isError } = useQuery(q.messages(chat.id));
-  const older = usePeekOlder(chat.id, messages.length);
-  // Names in groups need the member list; force a load when peeking.
+  const older = useOlder(chat.id, messages.length);
+  // Names in groups need the member list; let staleTime decide when to refetch.
   const membersQuery = useQuery({ ...q.members(chat.id), enabled: group });
-  useEffect(() => {
-    if (group) membersQuery.refetch();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat.id, group]);
   // Pull latest from LINE without open_chat / mark_as_read, so DMs and
-  // groups that were never opened still have something to show.
+  // groups that were never opened still have something to show. Debounced
+  // like ChatView's open so arrowing through peeks does not hammer LINE.
   useEffect(() => {
     let cancelled = false;
-    api.reloadChat(chat.id)
-      .then(() => {
-        if (!cancelled) return queryClient.refetchQueries({ queryKey: ["messages", chat.id] });
-      })
-      .catch(() => {});
+    const t = window.setTimeout(() => {
+      api
+        .reloadChat(chat.id)
+        .then(() => {
+          if (!cancelled) return queryClient.refetchQueries({ queryKey: ["messages", chat.id] });
+        })
+        .catch(() => {});
+    }, 150);
     return () => {
       cancelled = true;
+      clearTimeout(t);
     };
   }, [chat.id]);
   const nameOf = useCallback(
@@ -157,19 +145,25 @@ export function ChatPeek({
   const rows = useMemo(() => buildRows(messages, nameOf), [messages, nameOf]);
 
   const scroller = useRef<HTMLDivElement>(null);
-  const inner = useRef<HTMLDivElement>(null);
+  const card = useRef<HTMLDivElement>(null);
   const fromBottomBeforeOlder = useRef<number | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const pinBottom = useRef(true);
+  const [pos, setPos] = useState<{ left: number; top: number; backdropLeft: number } | null>(null);
   // Drive exit with variants so Enter can fly into the chat pane.
   const [phase, setPhase] = useState<"enter" | "exitList" | "exitChat">("enter");
   const leaving = phase !== "enter";
   const requestClose = useCallback(() => setPhase("exitList"), []);
   const requestOpen = useCallback(() => setPhase("exitChat"), []);
 
+  const scrollToBottom = useCallback(() => {
+    const el = scroller.current;
+    if (el && pinBottom.current && fromBottomBeforeOlder.current == null) el.scrollTop = el.scrollHeight;
+  }, []);
+
   useLayoutEffect(() => {
     const place = () => {
       if (!anchor) {
-        setPos({ left: 280, top: 72 });
+        setPos({ left: 280, top: 72, backdropLeft: 260 });
         return;
       }
       const r = anchor.getBoundingClientRect();
@@ -177,17 +171,28 @@ export function ChatPeek({
       const height = 320;
       const left = Math.min(r.right + 8, window.innerWidth - width - 12);
       const top = Math.min(Math.max(56, r.top + 48), window.innerHeight - height - 16);
-      setPos({ left, top });
+      setPos({ left, top, backdropLeft: r.right });
     };
     place();
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [anchor, chat.id]);
 
+  // Keyboard-opened peeks take focus so the next Space closes them; eye /
+  // context-menu peeks leave the composer alone (keys stay with the field).
+  useEffect(() => {
+    if (autoFocus) card.current?.focus({ preventScroll: true });
+  }, [chat.id, autoFocus]);
+
   useLayoutEffect(() => {
-    const el = scroller.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [chat.id, isPending]);
+    pinBottom.current = true;
+    fromBottomBeforeOlder.current = null;
+  }, [chat.id]);
+
+  const lastId = messages[messages.length - 1]?.id;
+  useLayoutEffect(() => {
+    scrollToBottom();
+  }, [chat.id, isPending, lastId, scrollToBottom]);
 
   const loadOlder = useCallback(() => {
     const el = scroller.current;
@@ -205,14 +210,27 @@ export function ChatPeek({
     fromBottomBeforeOlder.current = null;
     el.scrollTop = el.scrollHeight - kept;
   }, [firstId]);
+  // Clear a pending offset when older load settles with nothing new, so the
+  // next peeked chat does not inherit a stale from-bottom value.
+  useEffect(() => {
+    if (older.state === "end" || older.state === "error") fromBottomBeforeOlder.current = null;
+  }, [older.state]);
   useEffect(() => {
     const el = scroller.current;
     if (el && older.state === "idle" && messages.length > 0 && el.scrollHeight <= el.clientHeight) loadOlder();
   }, [older.state, firstId, messages.length, loadOlder]);
 
   useEffect(() => {
+    const keyTargetOk = (t: EventTarget | null) => {
+      if (!(t instanceof Node)) return false;
+      if (card.current?.contains(t)) return true;
+      const list = document.querySelector('[aria-label="รายชื่อแชท"]');
+      return !!list?.contains(t);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || leaving) return;
+      if (overlayOpen()) return;
+      if (!keyTargetOk(e.target) && !keyTargetOk(document.activeElement)) return;
       if (e.key === "Escape" || e.code === "Space") {
         e.preventDefault();
         e.stopPropagation();
@@ -221,6 +239,10 @@ export function ChatPeek({
         e.preventDefault();
         e.stopPropagation();
         requestOpen();
+      } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && onAdjacent) {
+        e.preventDefault();
+        e.stopPropagation();
+        onAdjacent(e.key === "ArrowDown" ? 1 : -1);
       }
     };
     const onWheel = (e: WheelEvent) => {
@@ -238,7 +260,7 @@ export function ChatPeek({
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("wheel", onWheel, true);
     };
-  }, [leaving, requestClose, requestOpen]);
+  }, [leaving, requestClose, requestOpen, onAdjacent]);
 
   const staggerFrom = Math.max(0, rows.length - 6);
   const variants = reduce ? cardVariantsReduce : cardVariants;
@@ -249,15 +271,22 @@ export function ChatPeek({
     <>
       <motion.div
         aria-hidden
-        className="pointer-events-none fixed inset-0 z-40 bg-black/20"
+        className="fixed inset-0 z-40 bg-black/20"
+        style={{ left: pos.backdropLeft }}
         initial={{ opacity: 0 }}
         animate={{ opacity: leaving ? 0 : 1 }}
         transition={{ duration: leaving ? 0.12 : 0.22, ease: leaving ? "easeIn" : EASE }}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          requestClose();
+        }}
       />
       <motion.div
+        ref={card}
         role="dialog"
+        tabIndex={-1}
         aria-label={`พรีวิวแชท ${keep ? "Keep Memo" : chat.name}`}
-        className="fixed z-50 flex w-[360px] flex-col overflow-hidden rounded-[14px] border border-separator bg-popover shadow-[0_18px_48px_rgba(0,0,0,0.45),0_0_0_1px_rgba(6,199,85,0.18)]"
+        className="fixed z-50 flex w-[360px] flex-col overflow-hidden rounded-[14px] border border-separator bg-popover shadow-[0_18px_48px_rgba(0,0,0,0.45),0_0_0_1px_rgba(6,199,85,0.18)] outline-none"
         style={{ left: pos.left, top: pos.top, height: 320, transformOrigin: "left center" }}
         onMouseDown={(e) => e.stopPropagation()}
         variants={variants}
@@ -306,7 +335,7 @@ export function ChatPeek({
               animate={{ opacity: 1, scale: 1 }}
               transition={{ duration: 0.28, ease: EASE, delay: reduce ? 0 : 0.12 }}
             >
-              ยังไม่อ่าน · {unread > 999 ? "999+" : unread}
+              ยังไม่อ่าน · {unreadLabel(unread)}
             </motion.span>
           )}
         </div>
@@ -315,18 +344,21 @@ export function ChatPeek({
           ref={scroller}
           className="relative min-h-0 flex-1 overflow-y-auto bg-chat px-3 py-2"
           onScroll={(e) => {
-            if (e.currentTarget.scrollTop < 80) loadOlder();
+            const el = e.currentTarget;
+            const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+            pinBottom.current = fromBottom < 40;
+            if (el.scrollTop < 80) loadOlder();
           }}
         >
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
               key={chat.id}
-              ref={inner}
               className="flex min-h-full flex-col justify-end gap-1.5"
               initial={reduce ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={reduce ? undefined : { opacity: 0, transition: { duration: 0.1 } }}
               transition={{ duration: 0.16, ease: EASE }}
+              onAnimationComplete={() => scrollToBottom()}
             >
               {older.state === "loading" && (
                 <div className="flex justify-center py-1">

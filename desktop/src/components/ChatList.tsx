@@ -33,6 +33,21 @@ const PEEK_TIP_KEY = "peekTipSeen";
 const peekTipSeen = () => localStorage.getItem(PEEK_TIP_KEY) === "1";
 const markPeekTipSeen = () => localStorage.setItem(PEEK_TIP_KEY, "1");
 
+/** Something else (a menu or dialog) is open and owns the key. */
+const overlayOpen = () => !!document.querySelector('[role="menu"], [role="dialog"][data-open], [role="alertdialog"]');
+
+/** Space should not open a peek while typing or activating a control. */
+const typingOrControl = (t: EventTarget | null) => {
+  if (!(t instanceof HTMLElement)) return false;
+  if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) return true;
+  return !!t.closest("button, [role='button'], a, select, [role='menuitem'], [role='option']");
+};
+
+/** Chat under the pointer — virtualized rows can scroll under a still mouse
+ *  without firing mouseenter, so hoveredId alone goes stale. */
+const chatIdAt = (x: number, y: number) =>
+  document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-drop="chat"]')?.dataset.id ?? null;
+
 export function ChatListColumn({ selected }: { selected: string | null }) {
   const list = useChatList();
   const filter = useUi((s) => s.filter);
@@ -54,8 +69,10 @@ export function ChatListColumn({ selected }: { selected: string | null }) {
   const pinned = useMemo(() => new Set(list?.pins.main ?? []), [list]);
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const hoveredId = useRef<string | null>(null);
+  const pointer = useRef({ x: 0, y: 0 });
   const [peekId, setPeekId] = useState<string | null>(null);
+  /** True when the peek was opened with Space — card should take focus. */
+  const [peekFocus, setPeekFocus] = useState(false);
   // Rows on screen last render: only rows that just appeared animate in.
   const shownKeys = useRef(new Set<string>());
   const rowKey = (r: ListRow) => (r.kind === "folder" ? `f:${r.folder.id}` : `${r.folder ?? ""}:${r.chat.id}`);
@@ -95,42 +112,74 @@ export function ChatListColumn({ selected }: { selected: string | null }) {
     markPeekTipSeen();
     setPeekTip(false);
   }, []);
-  const startPeek = useCallback((id: string) => {
+  const startPeek = useCallback((id: string, focus = false) => {
     markPeekTipSeen();
     setPeekTip(false);
+    setPeekFocus(focus);
     setPeekId(id);
   }, []);
-  const closePeek = useCallback(() => setPeekId(null), []);
+  const closePeek = useCallback(() => {
+    setPeekFocus(false);
+    setPeekId(null);
+  }, []);
   const togglePeek = useCallback(
     (id: string) => {
-      setPeekId((cur) => {
-        if (cur === id) return null;
-        markPeekTipSeen();
-        setPeekTip(false);
-        return id;
-      });
+      if (peekId === id) {
+        setPeekFocus(false);
+        setPeekId(null);
+        return;
+      }
+      markPeekTipSeen();
+      setPeekTip(false);
+      setPeekFocus(false);
+      setPeekId(id);
     },
-    [],
+    [peekId],
   );
   const openPeeked = useCallback(() => {
-    setPeekId((id) => {
-      if (id) openChat(id, { focusComposer: false });
-      return null;
-    });
+    if (peekId) openChat(peekId, { focusComposer: false });
+    setPeekFocus(false);
+    setPeekId(null);
+  }, [peekId]);
+  const adjacentPeek = useCallback(
+    (dir: 1 | -1) => {
+      if (!peekId) return;
+      const i = visible.findIndex((c) => c.id === peekId);
+      const j = i < 0 ? (dir > 0 ? 0 : visible.length - 1) : i + dir;
+      const next = visible[j];
+      if (next) setPeekId(next.id);
+    },
+    [peekId, visible],
+  );
+
+  // Opening another chat underneath should dismiss the peek card. Peeking a
+  // chat that is not the selected one is fine — only a *change* of selection
+  // (row click, etc.) closes it.
+  const selectedRef = useRef(selected);
+  useEffect(() => {
+    const prev = selectedRef.current;
+    selectedRef.current = selected;
+    if (peekId && selected && selected !== prev && selected !== peekId) setPeekId(null);
+  }, [selected, peekId]);
+
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      pointer.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener("mousemove", onMove);
+    return () => window.removeEventListener("mousemove", onMove);
   }, []);
 
-  // Space while a row is hovered peeks even if the list is not focused
-  // (e.g. composer has focus) — skip when typing in a field.
+  // Space while a row is under the pointer peeks even if the list is not
+  // focused. ChatPeek owns Space/Enter/Escape while a peek is open.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat || e.altKey || e.metaKey || e.ctrlKey || e.code !== "Space") return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-      if (peekId) return;
-      const id = hoveredId.current;
+      if (peekId || overlayOpen() || typingOrControl(e.target) || typingOrControl(document.activeElement)) return;
+      const id = chatIdAt(pointer.current.x, pointer.current.y);
       if (!id) return;
       e.preventDefault();
-      startPeek(id);
+      startPeek(id, true);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -138,39 +187,15 @@ export function ChatListColumn({ selected }: { selected: string | null }) {
 
   const onKey = (e: React.KeyboardEvent) => {
     // Plain ↑/↓ switch chats while the list has focus; Return moves to the composer.
-    // Space toggles a peek that does not mark the chat as read.
+    // Space opens a peek (ChatPeek owns Space/Enter/Escape/arrows once open).
     if (e.altKey || e.metaKey || e.ctrlKey || e.target !== e.currentTarget) return;
+    if (peekId) return;
     if (e.key === " " || e.code === "Space") {
       e.preventDefault();
       if (e.repeat) return;
-      if (peekId) {
-        setPeekId(null);
-        return;
-      }
-      const id = hoveredId.current ?? selected ?? visible[0]?.id ?? null;
-      if (id) startPeek(id);
+      const id = chatIdAt(pointer.current.x, pointer.current.y) ?? selected ?? visible[0]?.id ?? null;
+      if (id) startPeek(id, true);
       return;
-    }
-    if (peekId) {
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        const i = visible.findIndex((c) => c.id === peekId);
-        const j = i < 0 ? (e.key === "ArrowDown" ? 0 : visible.length - 1) : i + (e.key === "ArrowDown" ? 1 : -1);
-        const next = visible[j];
-        if (next) setPeekId(next.id);
-        return;
-      }
-      if (e.key === "Enter") {
-        e.preventDefault();
-        openChat(peekId, { focusComposer: false });
-        setPeekId(null);
-        return;
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setPeekId(null);
-        return;
-      }
     }
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -295,9 +320,6 @@ export function ChatListColumn({ selected }: { selected: string | null }) {
                         folder={row.folder}
                         scroller={scroller}
                         draggable={grouped}
-                        onHover={(id) => {
-                          hoveredId.current = id;
-                        }}
                         onPeek={() => togglePeek(row.chat.id)}
                       />
                     )}
@@ -321,7 +343,16 @@ export function ChatListColumn({ selected }: { selected: string | null }) {
       <LetterSealingBar />
       <StatusBar />
       <DragGhost list={list} />
-      {peekChat && <ChatPeek chat={peekChat} anchor={column.current} onClose={closePeek} onOpen={openPeeked} />}
+      {peekChat && (
+        <ChatPeek
+          chat={peekChat}
+          anchor={column.current}
+          onClose={closePeek}
+          onOpen={openPeeked}
+          onAdjacent={adjacentPeek}
+          autoFocus={peekFocus}
+        />
+      )}
     </div>
   );
 }
@@ -677,7 +708,6 @@ export function ChatRow({
   folder = null,
   scroller,
   draggable = false,
-  onHover,
   onPeek,
 }: {
   chat: Chat;
@@ -690,7 +720,6 @@ export function ChatRow({
   scroller?: React.RefObject<HTMLDivElement | null>;
   /** Drag onto another chat to make a folder ("ทั้งหมด" tab). */
   draggable?: boolean;
-  onHover?: (id: string | null) => void;
   onPeek?: () => void;
 }) {
   const [hover, setHover] = useState(false);
@@ -705,14 +734,8 @@ export function ChatRow({
         data-drop="chat"
         data-id={chat.id}
         data-folder={folder ?? undefined}
-        onMouseEnter={() => {
-          setHover(true);
-          onHover?.(chat.id);
-        }}
-        onMouseLeave={() => {
-          setHover(false);
-          onHover?.(null);
-        }}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
         onPointerDown={draggable ? (e) => pressChat(e, chat, folder, scroller?.current ?? null) : undefined}
         onClick={() => !clickEndsDrag() && openChat(chat.id)}
         className={`flex h-[72px] cursor-default items-center gap-3 px-4 transition-[opacity,background-color] duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] motion-reduce:transition-none active:bg-row-selected ${folder ? "pl-7" : ""} ${dragged ? "opacity-40" : ""} ${
