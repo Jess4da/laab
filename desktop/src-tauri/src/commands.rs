@@ -1544,11 +1544,14 @@ pub struct DownloadDirInfo {
 
 #[tauri::command]
 pub fn download_dir(state: S<'_>) -> R<DownloadDirInfo> {
-    let custom = crate::cache::custom_download_dir(&state).is_some();
-    let path = crate::cache::download_dir(&state).map_err(err)?;
+    let custom = crate::cache::custom_download_dir(&state);
+    let path = custom
+        .clone()
+        .or_else(dirs::download_dir)
+        .ok_or_else(|| "ไม่พบโฟลเดอร์ดาวน์โหลด".to_string())?;
     Ok(DownloadDirInfo {
         path: path.to_string_lossy().into_owned(),
-        custom,
+        custom: custom.is_some(),
     })
 }
 

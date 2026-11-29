@@ -304,11 +304,27 @@ export function ChatView({ chatId, main }: { chatId: string; main: boolean }) {
   const [dragCount, setDragCount] = useState<number | null>(null);
   const [dragFiles, setDragFiles] = useState<DroppedFile[] | null>(null);
   const [tray, setTray] = useState<DroppedFile[]>([]);
+  const trayRef = useRef(tray);
+  trayRef.current = tray;
+  const consumedTray = useRef<DroppedFile[]>([]);
   const [mentioning, setMentioning] = useState(false);
   const dragSeq = useRef(0);
   const letTrayGo = useCallback(() => {
     setTray([]);
     composer.current?.focus();
+  }, []);
+  const consumePendingFiles = useCallback(() => {
+    consumedTray.current = trayRef.current;
+    setTray([]);
+  }, []);
+  const restorePendingFiles = useCallback((paths: string[]) => {
+    const want = new Set(paths);
+    const back = consumedTray.current.filter((f) => want.has(f.path));
+    if (!back.length) return;
+    setTray((t) => {
+      const have = new Set(t.map((f) => f.path));
+      return [...t, ...back.filter((f) => !have.has(f.path))];
+    });
   }, []);
   const invited = useRef(false);
   invited.current = !!chat?.invited;
@@ -520,7 +536,8 @@ export function ChatView({ chatId, main }: { chatId: string; main: boolean }) {
             name={name}
             picture={picture}
             pendingFilePaths={tray.map((f) => f.path)}
-            onConsumePendingFiles={letTrayGo}
+            onConsumePendingFiles={consumePendingFiles}
+            onRestorePendingFiles={restorePendingFiles}
             uploadPendingFiles={uploadPendingFiles}
             onMentionPickerChange={setMentioning}
             toolbarExtra={chat?.kind === "bot" ? <RichMenu key={chatId} chatId={chatId} /> : undefined}

@@ -68,6 +68,8 @@ export const Composer = forwardRef<
     /** Dropped files waiting in the tray; Return sends them with any text. */
     pendingFilePaths?: string[];
     onConsumePendingFiles?: () => void;
+    /** Put tray files back when an upload fails after they were cleared. */
+    onRestorePendingFiles?: (paths: string[]) => void;
     /** Parent upload queue / spinner; defaults to sending through this composer. */
     uploadPendingFiles?: (paths: string[]) => Promise<boolean>;
     /** So ChatView can hide the DropTray while @-mentioning. */
@@ -88,6 +90,7 @@ export const Composer = forwardRef<
     toolbarExtra,
     pendingFilePaths = [],
     onConsumePendingFiles,
+    onRestorePendingFiles,
     uploadPendingFiles,
     onMentionPickerChange,
   },
@@ -278,43 +281,66 @@ export const Composer = forwardRef<
       const caption = text.replace(/\s+$/, "");
       const captionMentions = targets(caption, mentions);
       const keptMentions = mentions;
-      setSending(true);
       setText("");
       setMentions([]);
-      if (filePaths.length) onConsumePendingFiles?.();
+      // File uploads run outside `sending` so the box stays free (and the
+      // ChatView queue can hold more than one job). Tray is cleared only
+      // once upload starts, and put back if it fails.
+      let clearedTray = false;
+      let filesDone = false;
       try {
-        const sent = new Set<number>();
-        let error: unknown = null;
-        for (const image of images) {
-          if (error) break;
+        if (images.length) {
+          setSending(true);
           try {
-            await api.sendImageBytes(chatId, image.bytes, image.name);
-            URL.revokeObjectURL(image.preview);
-            sent.add(image.id);
-          } catch (e) {
-            error = e;
+            const sent = new Set<number>();
+            let error: unknown = null;
+            for (const image of images) {
+              if (error) break;
+              try {
+                await api.sendImageBytes(chatId, image.bytes, image.name);
+                URL.revokeObjectURL(image.preview);
+                sent.add(image.id);
+              } catch (e) {
+                error = e;
+              }
+            }
+            // Drop only the ones that went out; keep anything pasted while sending.
+            setPendingImages((now) => now.filter((i) => !sent.has(i.id)));
+            if (error) throw error;
+          } finally {
+            setSending(false);
           }
         }
-        // Drop only the ones that went out; keep anything pasted while sending.
-        setPendingImages((now) => now.filter((i) => !sent.has(i.id)));
-        if (error) throw error;
-        if (filePaths.length && !(await (uploadPendingFiles ?? sendFiles)(filePaths))) {
-          setText(caption);
-          setMentions(keptMentions);
-          return;
+        if (filePaths.length) {
+          onConsumePendingFiles?.();
+          clearedTray = true;
+          if (!(await (uploadPendingFiles ?? sendFiles)(filePaths))) {
+            onRestorePendingFiles?.(filePaths);
+            clearedTray = false;
+            setText(caption);
+            setMentions(keptMentions);
+            return;
+          }
+          filesDone = true;
         }
         if (caption.trim()) {
-          if (mode?.kind === "edit") await api.editMessage(chatId, mode.message.id, caption);
-          else await api.sendText(chatId, caption, captionMentions, mode?.kind === "reply" ? mode.message.id : null, null, silent);
+          setSending(true);
+          try {
+            if (mode?.kind === "edit") await api.editMessage(chatId, mode.message.id, caption);
+            else await api.sendText(chatId, caption, captionMentions, mode?.kind === "reply" ? mode.message.id : null, null, silent);
+            if (mode) setUi({ composerMode: null });
+          } finally {
+            setSending(false);
+          }
+        } else if (mode) {
+          setUi({ composerMode: null });
         }
-        if (mode) setUi({ composerMode: null });
         setFailure(null);
       } catch (e) {
+        if (clearedTray && !filesDone) onRestorePendingFiles?.(filePaths);
         setText(caption);
         setMentions(keptMentions);
         setFailure({ title: "ส่งรูปหรือข้อความไม่สำเร็จ", detail: errorText(e), retry: () => sendLatest.current(silent) });
-      } finally {
-        setSending(false);
       }
       return;
     }

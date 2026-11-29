@@ -129,8 +129,9 @@ function useOpener(m: Message, ctx: RowContext) {
     setState("loading");
     try {
       const path = await api.download(ctx.chatId, m.id, m.fileName);
-      // Backend remembers file_path in SQLite but does not emit messages-changed,
-      // so patch the query so the caption and Finder button update immediately.
+      // download_file persists file_path but does not emit messages-changed
+      // (that would refetch for every MCP/forward save). Patch the open chat
+      // so the caption and Finder button update immediately.
       if (!m.filePath) {
         queryClient.setQueryData<Message[]>(q.messages(ctx.chatId).queryKey, (old) =>
           old?.map((msg) => (msg.id === m.id ? { ...msg, filePath: path } : msg)),

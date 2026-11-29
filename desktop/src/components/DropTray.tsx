@@ -1,5 +1,5 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { mediaUrl } from "../lib/api";
 import type { DroppedFile } from "../lib/types";
 import { CloseIcon, DocIcon, PaperclipIcon, PlayIcon } from "./Icons";
@@ -118,20 +118,9 @@ export function DropTray({
   obscured?: boolean;
 }) {
   const reduce = useReducedMotion();
-  const send = useRef<HTMLButtonElement>(null);
   const open = files.length > 0;
-  // Focus Send when files first land — not again after the tray was hidden
-  // for the @-mention picker, or the caret leaves the message box.
-  const focusedFor = useRef(false);
-  useEffect(() => {
-    if (!open) {
-      focusedFor.current = false;
-      return;
-    }
-    if (obscured || focusedFor.current) return;
-    focusedFor.current = true;
-    send.current?.focus();
-  }, [open, obscured]);
+  // Leave focus in the message box so the user can type a caption; Return
+  // there (or the tray Send button) sends files with that text.
   return (
     <AnimatePresence>
       {open && !obscured && (
@@ -153,7 +142,6 @@ export function DropTray({
               ยกเลิก
             </button>
             <button
-              ref={send}
               type="button"
               onClick={onSend}
               className="h-7 rounded-md bg-line-green px-3.5 text-[12.5px] font-semibold text-white outline-offset-2 outline-secondary transition-[scale] duration-150 ease-out active:scale-[0.96]"

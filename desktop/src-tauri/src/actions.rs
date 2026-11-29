@@ -731,8 +731,9 @@ pub async fn join_group_link(state: &Arc<AppState>, url: &str) -> Result<String>
 ///
 /// Prefer `updateChatStatusBulk` with `trusted`. That call returns
 /// `INVALID_MID` for every peer mid the box lists (and `getChats` returns
-/// none for them), so for 1:1 requests we fall back to adding them via a
-/// stranger message — which clears the box.
+/// none for them), so for 1:1 person requests we fall back to adding them
+/// via a stranger message — which clears the box. Official accounts stay on
+/// the bulk path's error (adding a bot as a friend is wrong).
 pub async fn accept_message_request(state: &Arc<AppState>, chat_id: &str) -> Result<()> {
     let l = line(state).await?;
     match l
@@ -746,6 +747,14 @@ pub async fn accept_message_request(state: &Arc<AppState>, chat_id: &str) -> Res
         Err(e)
             if e.error_code() == Some(line_rs::ErrorCode::InvalidMid) && chat_id.starts_with('u') =>
         {
+            // Official accounts are also `u…`; only people get the friend fallback.
+            let is_bot = state
+                .store()
+                .chat(chat_id)?
+                .is_some_and(|c| c.kind == "bot");
+            if is_bot {
+                return Err(e.into());
+            }
             accept_peer_request_by_friend(&l, chat_id).await?;
         }
         Err(e) => return Err(e.into()),
@@ -773,8 +782,10 @@ async fn accept_peer_request_by_friend(l: &Line, chat_id: &str) -> Result<()> {
     Ok(())
 }
 
-/// A recent message id from the other person in this 1:1 chat (or any
-/// recent one if theirs are gone).
+/// A recent message id from the other person in this 1:1 chat.
+/// `get_recent_messages_v2` is newest-first; skip our own and any without a
+/// sender (`from` / `_from`). No fallback to an arbitrary message — adding
+/// ourselves as a friend via our own mid fails.
 async fn stranger_message_id(l: &Line, chat_id: &str) -> Result<String> {
     let msgs = l
         .client
@@ -783,16 +794,16 @@ async fn stranger_message_id(l: &Line, chat_id: &str) -> Result<String> {
         .get_recent_messages_v2(chat_id, 20)
         .await?;
     let list = msgs.as_list().unwrap_or_default();
-    let from_them = list.iter().rev().find(|m| {
-        m["from"]
-            .as_str()
-            .is_some_and(|f| !f.is_empty() && f != l.me)
-    });
-    from_them
-        .or_else(|| list.last())
+    list.iter()
+        .find(|m| {
+            m["from"]
+                .as_str()
+                .or_else(|| m["_from"].as_str())
+                .is_some_and(|f| !f.is_empty() && f != l.me)
+        })
         .and_then(|m| m["id"].as_str())
         .map(str::to_string)
-        .ok_or_else(|| anyhow!("no message to accept this request with"))
+        .ok_or_else(|| anyhow!("no message from them to accept this request with"))
 }
 
 /// Delete a chat from LINE's message request box: its history goes
