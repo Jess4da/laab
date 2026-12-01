@@ -60,9 +60,9 @@ export function ReactButton({
   const [open, setOpenState] = useState(false);
   const [shelf, setShelf] = useState<string>("basic");
   const [recent, setRecent] = useState(readRecentReactions);
-  const packs = withFreePack(useQuery(q.emojiPacks).data);
+  const packs = withFreePack(useQuery({ ...q.emojiPacks, enabled: open }).data);
   const current = packs.find((p) => p.id === shelf);
-  const { emojis, loading } = usePackEmojis(current);
+  const { emojis, loading, error, refetch } = usePackEmojis(current);
   const setOpen = (o: boolean) => {
     setOpenState(o);
     onOpenChange?.(o);
