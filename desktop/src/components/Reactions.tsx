@@ -1,14 +1,13 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { mediaUrl } from "../lib/api";
-import basicEmoji from "../lib/basicEmoji.json";
+import { mediaUrl, q } from "../lib/api";
+import { packTabUrl, withFreePack } from "../lib/emoji";
 import {
   REACTIONS,
   emojiFor,
-  packReaction,
-  packTabUrl,
   paidEmoji,
+  paidReaction,
   predefinedArt,
-  reactionPackIds,
   readRecentReactions,
   rememberReaction,
   topTypes,
@@ -17,8 +16,8 @@ import type { Reaction, ReactionName } from "../lib/types";
 import { Avatar } from "./Avatar";
 import { ClockIcon, SmileIcon } from "./Icons";
 import { Popover } from "./Popover";
-
-type Shelf = "recent" | "basic" | "pack";
+import { usePackEmojis } from "./StickerPanel";
+import { Spinner } from "./kit";
 
 /** One 6-track grid for every shelf — basic spans 2 tracks (3-up), pack/recent use 1. */
 const shelfGrid = "grid grid-cols-6 gap-1";
@@ -59,8 +58,11 @@ export function ReactButton({
   onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpenState] = useState(false);
-  const [shelf, setShelf] = useState<Shelf>("basic");
+  const [shelf, setShelf] = useState<string>("basic");
   const [recent, setRecent] = useState(readRecentReactions);
+  const packs = withFreePack(useQuery({ ...q.emojiPacks, enabled: open }).data);
+  const current = packs.find((p) => p.id === shelf);
+  const { emojis, loading, error, refetch } = usePackEmojis(current);
   const setOpen = (o: boolean) => {
     setOpenState(o);
     onOpenChange?.(o);
@@ -87,16 +89,18 @@ export function ReactButton({
         </button>
       }
     >
-      <div className="flex h-10 items-center gap-1.5 border-b border-separator bg-[#f3f3f5] px-2 dark:bg-field/50">
+      <div className="flex h-10 items-center gap-1.5 overflow-x-auto border-b border-separator bg-[#f3f3f5] px-2 dark:bg-field/50">
         <ShelfTab title="ล่าสุด" active={shelf === "recent"} onClick={() => setShelf("recent")}>
           <ClockIcon size={15} strokeWidth={2} className="text-secondary" />
         </ShelfTab>
         <ShelfTab title="พื้นฐาน" active={shelf === "basic"} onClick={() => setShelf("basic")}>
           <img src={REACTIONS[0].art} alt="" className="h-6 w-6 object-contain" draggable={false} />
         </ShelfTab>
-        <ShelfTab title="อิโมจิ LINE" active={shelf === "pack"} onClick={() => setShelf("pack")}>
-          <img src={packTabUrl()} alt="" className="h-6 w-6 object-contain" draggable={false} />
-        </ShelfTab>
+        {packs.map((p) => (
+          <ShelfTab key={p.id} title={p.name} active={shelf === p.id} onClick={() => setShelf(p.id)}>
+            <img src={packTabUrl(p.id)} alt="" className="h-6 w-6 object-contain" draggable={false} />
+          </ShelfTab>
+        ))}
       </div>
       <div className={shelfBody} aria-label="เลือกปฏิกิริยา">
         {shelf === "recent" &&
@@ -122,24 +126,36 @@ export function ReactButton({
             ))}
           </div>
         )}
-        {shelf === "pack" && (
-          <div className={shelfGrid}>
-            {reactionPackIds.map((id) => {
-              const key = packReaction(id);
-              return (
-                <PickButton key={id} active={mine === key} onClick={() => pick(key)}>
-                  <img
-                    src={mediaUrl.sticon(basicEmoji.productId, id, 1)}
-                    alt=""
-                    loading="lazy"
-                    className="h-7 w-7 object-contain"
-                    draggable={false}
-                  />
-                </PickButton>
-              );
-            })}
-          </div>
-        )}
+        {current &&
+          (loading ? (
+            <div className="grid h-full place-items-center">
+              <Spinner size={16} />
+            </div>
+          ) : error ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1.5 text-[12px] text-secondary">
+              โหลดไม่ได้
+              <button className="rounded-md bg-field px-2 py-0.5 text-primary" onClick={() => refetch()}>
+                ลองอีกครั้ง
+              </button>
+            </div>
+          ) : (
+            <div className={shelfGrid}>
+              {emojis.map((e) => {
+                const key = paidReaction(current.id, e.id, current.version, current.animated);
+                return (
+                  <PickButton key={key} active={mine === key} onClick={() => pick(key)}>
+                    <img
+                      src={mediaUrl.sticon(current.id, e.id, current.version)}
+                      alt=""
+                      loading="lazy"
+                      className="h-7 w-7 object-contain"
+                      draggable={false}
+                    />
+                  </PickButton>
+                );
+              })}
+            </div>
+          ))}
       </div>
     </Popover>
   );
@@ -162,7 +178,7 @@ function ShelfTab({
       aria-label={title}
       aria-pressed={active}
       onClick={onClick}
-      className={`grid h-8 w-8 place-items-center rounded-[9px] focus-visible:outline-2 focus-visible:outline-line-green ${
+      className={`grid h-8 w-8 shrink-0 place-items-center rounded-[9px] focus-visible:outline-2 focus-visible:outline-line-green ${
         active ? "bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.08),0_1px_3px_rgba(0,0,0,0.12)]" : "hover:bg-white/70"
       }`}
     >

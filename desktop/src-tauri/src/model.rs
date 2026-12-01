@@ -174,6 +174,23 @@ pub struct StickerPack {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
+pub struct EmojiPack {
+    pub id: String,
+    pub name: String,
+    pub version: i64,
+    pub animated: bool,
+    pub emojis: Vec<PackEmoji>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PackEmoji {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Profile {
     pub mid: String,
     pub display_name: String,

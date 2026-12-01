@@ -1,4 +1,4 @@
-//! Owned sticker packs and the recent-sticker list.
+//! Owned sticker and emoji packs and the recent-sticker list.
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use line_rs::tv;
 use serde_json::Value as Json;
 
 use crate::convert::str_of;
-use crate::model::{Sticker, StickerPack};
+use crate::model::{EmojiPack, PackEmoji, Sticker, StickerPack};
 use crate::state::AppState;
 
 const RECENT_KEY: &str = "recent_stickers";
@@ -40,12 +40,13 @@ const PAGE: usize = 100;
 /// Pages at most, so a list that never says its size can't loop forever.
 const MAX_PAGES: usize = 50;
 
-/// An owned sticker package: id, latest version, name.
+/// An owned sticker or emoji package: id, latest version, name, animated.
 #[derive(Debug, Clone, PartialEq)]
 struct Owned {
     id: String,
     version: String,
     name: String,
+    animated: bool,
 }
 
 /// One `ProductSummaryList` page: its products and `totalSize`.
@@ -62,7 +63,10 @@ fn summaries(res: &Json) -> (Vec<Owned>, Option<usize>) {
             let name = str_of(&p["name"])
                 .or_else(|| str_of(&p["11"]))
                 .unwrap_or_else(|| id.clone());
-            Some(Owned { id, version, name })
+            let kind = &p["productTypeSummary"]["sticonSummary"]["sticonResourceType"];
+            let kind = if kind.is_null() { &p["93"]["3"]["3"] } else { kind };
+            let animated = kind.as_i64() == Some(2) || kind.as_str() == Some("ANIMATION");
+            Some(Owned { id, version, name, animated })
         })
         .collect();
     let total = res["totalSize"]
@@ -81,8 +85,8 @@ fn more(have: usize, got: usize, total: Option<usize>) -> bool {
     }
 }
 
-/// Every sticker package the account owns, page by page.
-async fn owned(line: &crate::line::Line) -> Result<Vec<Owned>> {
+/// Every package the account owns in `shop`, page by page.
+async fn owned(line: &crate::line::Line, shop: &str) -> Result<Vec<Owned>> {
     let mut all: Vec<Owned> = Vec::new();
     for _ in 0..MAX_PAGES {
         let res = line
@@ -90,7 +94,7 @@ async fn owned(line: &crate::line::Line) -> Result<Vec<Owned>> {
             .base
             .shop()
             .get_owned_product_summaries(tv!({
-                "shopId": "stickershop", "offset": all.len() as i64, "limit": PAGE as i64,
+                "shopId": shop, "offset": all.len() as i64, "limit": PAGE as i64,
                 "locale": {"language": "en", "country": "TH"}
             }))
             .await
@@ -158,7 +162,7 @@ fn pack_from_meta(id: &str, fallback_name: &str, version: &str, meta: &Json) -> 
 /// the picker loads a package's stickers with [`pack`] when it is opened.
 pub async fn list(state: &Arc<AppState>) -> Result<Vec<StickerPack>> {
     let line = state.line().await.ok_or_else(|| anyhow!("not_logged_in"))?;
-    let owned = owned(&line).await?;
+    let owned = owned(&line, "stickershop").await?;
     let mut packs = Vec::new();
     let recent: Vec<Sticker> = recent(state)
         .into_iter()
@@ -183,6 +187,50 @@ pub async fn list(state: &Arc<AppState>) -> Result<Vec<StickerPack>> {
     Ok(packs)
 }
 
+/// Every emoji package the account bought, without their emoji: the
+/// picker loads a package's emoji with [`emoji_pack`] when it is opened.
+pub async fn emoji_packs(state: &Arc<AppState>) -> Result<Vec<EmojiPack>> {
+    let line = state.line().await.ok_or_else(|| anyhow!("not_logged_in"))?;
+    Ok(owned(&line, "sticonshop")
+        .await?
+        .into_iter()
+        .map(|o| EmojiPack {
+            id: o.id,
+            name: o.name,
+            version: o.version.parse::<i64>().unwrap_or(1).max(1),
+            animated: o.animated,
+            emojis: Vec::new(),
+        })
+        .collect())
+}
+
+/// One bought emoji package's emoji, from its `meta.json` on the CDN.
+pub async fn emoji_pack(id: &str) -> Result<Vec<PackEmoji>> {
+    let url = format!(
+        "https://stickershop.line-scdn.net/sticonshop/v1/product/{id}/android/meta.json"
+    );
+    let meta: Json = reqwest::get(&url).await?.error_for_status()?.json().await?;
+    let emojis = emojis_from_meta(&meta);
+    if emojis.is_empty() {
+        return Err(anyhow!("no emoji in {id}"));
+    }
+    Ok(emojis)
+}
+
+/// A pack's emoji in `orders` order, named by `altTexts`.
+fn emojis_from_meta(meta: &Json) -> Vec<PackEmoji> {
+    meta["orders"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|id| {
+            let id = str_of(id)?;
+            let name = meta["altTexts"][&id].as_str().unwrap_or("").to_string();
+            Some(PackEmoji { id, name })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,10 +251,37 @@ mod tests {
         assert_eq!(
             owned,
             [
-                Owned { id: "1".into(), version: "7".into(), name: "Cats".into() },
-                Owned { id: "2".into(), version: "3".into(), name: "Dogs".into() },
+                Owned { id: "1".into(), version: "7".into(), name: "Cats".into(), animated: false },
+                Owned { id: "2".into(), version: "3".into(), name: "Dogs".into(), animated: false },
             ]
         );
+    }
+
+    #[test]
+    fn reads_whether_an_emoji_pack_moves() {
+        let (owned, _) = summaries(&json!({
+            "productList": [
+                {"id": "a", "productTypeSummary": {"sticonSummary": {"sticonResourceType": 2}}},
+                {"1": "b", "93": {"3": {"3": "ANIMATION"}}},
+                {"id": "c"},
+            ],
+        }));
+        let animated: Vec<bool> = owned.into_iter().map(|o| o.animated).collect();
+        assert_eq!(animated, [true, true, false]);
+    }
+
+    #[test]
+    fn a_pack_lists_every_emoji_in_order() {
+        let emojis =
+            emojis_from_meta(&json!({"orders": ["002", "001"], "altTexts": {"001": "ok sign"}}));
+        assert_eq!(
+            emojis,
+            [
+                PackEmoji { id: "002".into(), name: "".into() },
+                PackEmoji { id: "001".into(), name: "ok sign".into() },
+            ]
+        );
+        assert!(emojis_from_meta(&json!({"orders": []})).is_empty());
     }
 
     #[test]

@@ -8,9 +8,10 @@ import { findHits, ranges } from "../inChatSearch";
 import { albumCard, linkify, liffId, postTarget, previewUrl } from "../links";
 import { adjacentChat, filterChats, folderName, groupRows, listPreview, requestBox } from "../chatList";
 import { nextReaction, paidEmoji, topTypes } from "../reactions";
+import { FREE_PACK, emojiRef, parseRecentEmoji, withFreePack } from "../emoji";
 import { dayHeader, fullStamp, listLabel } from "../time";
 import { joinPicker, outOfRange, pickerNow, splitPicker } from "../datetimePicker";
-import type { ChatList, Message } from "../types";
+import type { ChatList, EmojiPack, Message } from "../types";
 
 const msg = (p: Partial<Message>): Message => ({
   id: "1",
@@ -476,5 +477,29 @@ describe("albumCard", () => {
   });
   it("leaves note cards alone", () => {
     expect(albumCard({ text: "hi", postEndUrl: "https://line.me/R/group/home/posts/post?homeId=c1&postId=1" })).toBeNull();
+  });
+});
+
+describe("emoji packs", () => {
+  it("migrates old recent ids and keeps bought refs", () => {
+    expect(
+      parseRecentEmoji([
+        "001",
+        { productId: "p", emojiId: "002", version: 3, animated: true, name: "x" },
+        5,
+        "999",
+        { productId: "" },
+        "nope",
+      ]),
+    ).toEqual([
+      emojiRef(FREE_PACK, { id: "001", name: "heart eyes Moon" }),
+      { productId: "p", emojiId: "002", version: 3, animated: true, name: "x" },
+    ]);
+    expect(parseRecentEmoji({})).toEqual([]);
+  });
+  it("puts the free pack first and drops a duplicate", () => {
+    const other: EmojiPack = { id: "p", name: "Bought", version: 2, animated: false, emojis: [] };
+    expect(withFreePack([{ ...FREE_PACK, name: "dup" }, other]).map((p) => p.id)).toEqual([FREE_PACK.id, "p"]);
+    expect(withFreePack(undefined)).toEqual([FREE_PACK]);
   });
 });

@@ -22,6 +22,8 @@ import type {
   ContactProfile,
   Draft,
   DroppedFile,
+  EmojiPack,
+  EmojiRef,
   FoundVia,
   Friend,
   LinkPreview,
@@ -32,6 +34,7 @@ import type {
   PickerAction,
   PickerStart,
   NotePost,
+  PackEmoji,
   Person,
   LiffDevSession,
   ReactionName,
@@ -98,11 +101,15 @@ export const api = {
   ) => sent(invoke<Message>("send_text", { chatId, text, mentions, replyTo, reqSeq, silent })),
   /** `silent`: without a notification on the others' devices. */
   sendSticker: (chatId: string, sticker: Sticker, silent = false) => sent(invoke<void>("send_sticker", { chatId, sticker, silent })),
-  sendEmoji: (chatId: string, emojiId: string) => sent(invoke<Message>("send_emoji", { chatId, emojiId })),
+  sendEmoji: (chatId: string, emoji: EmojiRef) => sent(invoke<Message>("send_emoji", { chatId, emoji })),
   /** The recent stickers and every owned package, without their stickers. */
   stickers: () => invoke<StickerPack[]>("stickers"),
   /** One package with all its stickers. */
   stickerPack: (id: string, name: string, version: string | null) => invoke<StickerPack>("sticker_pack", { id, name, version }),
+  /** Every bought emoji package, without their emoji. */
+  emojiPacks: () => invoke<EmojiPack[]>("emoji_packs"),
+  /** One emoji package's emoji, loaded when a picker opens it. */
+  emojiPack: (id: string) => invoke<PackEmoji[]>("emoji_pack", { id }),
   /** Sends each file, going on past failures; resolves to the ones that failed. */
   sendFiles: (chatId: string, paths: string[], silent = false) =>
     sent(invoke<{ path: string; error: string }[]>("send_files", { chatId, paths, silent })),
@@ -264,6 +271,7 @@ export const q = {
   reads: (chatId: string) => queryOptions({ queryKey: ["reads", chatId], queryFn: () => api.reads(chatId) }),
   members: (chatId: string) => queryOptions({ queryKey: ["members", chatId], queryFn: () => api.members(chatId), staleTime: 5 * 60_000 }),
   stickers: queryOptions({ queryKey: ["stickers"], queryFn: api.stickers, staleTime: 10 * 60_000 }),
+  emojiPacks: queryOptions({ queryKey: ["emoji-packs"], queryFn: api.emojiPacks, staleTime: 10 * 60_000 }),
   isDemo: queryOptions({ queryKey: ["demo"], queryFn: api.isDemo }),
   analytics: queryOptions({ queryKey: ["analytics"], queryFn: api.analyticsStatus }),
   autostart: queryOptions({ queryKey: ["autostart"], queryFn: api.autostart }),
