@@ -11,8 +11,8 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use crate::convert;
 use crate::line;
 use crate::model::{
-    ChatMember, MentionSpan, Message, SearchHit, SearchKind, Session, Sticker, StickerPack,
-    Workspace,
+    ChatMember, EmojiPack, MentionSpan, Message, PackEmoji, SearchHit, SearchKind, Session,
+    Sticker, StickerPack, Workspace,
 };
 use crate::state::{AppState, now_ms};
 use crate::store::{Bookmark, Draft};
@@ -407,20 +407,20 @@ pub async fn send_text(
 }
 
 #[tauri::command]
-pub async fn send_emoji(state: S<'_>, chat_id: String, emoji_id: String) -> R<Message> {
+pub async fn send_emoji(state: S<'_>, chat_id: String, emoji: crate::emoji::EmojiRef) -> R<Message> {
     let s = state.inner().clone();
-    let input = crate::emoji::input(&emoji_id)?;
+    let input = crate::emoji::input(&emoji)?;
     let text = input.text.clone().unwrap_or_default();
     let metadata = input.content_metadata.clone();
     let mut m = if s.demo {
         local_message(&s, &chat_id, &text, vec![])
     } else {
         let l = s.line().await.ok_or("not_logged_in")?;
-        let sent = l
-            .client
-            .send_message(&chat_id, input)
-            .await
-            .map_err(|e| send_failed(&s, crate::usage::Action::SentText, e))?;
+        let sent = l.client.send_message(&chat_id, input).await.map_err(|e| {
+            let owned = e.error_code() != Some(line_rs::ErrorCode::UserNotSticonOwner);
+            let text = send_failed(&s, crate::usage::Action::SentText, e);
+            if owned { text } else { "emoji_not_owned".to_string() }
+        })?;
         crate::usage::hit(crate::usage::Action::SentText);
         convert::message_from_json(&line::message_json(&sent.raw), &l.me, true)
             .unwrap_or_else(|| local_message(&s, &chat_id, &text, vec![]))
@@ -491,6 +491,25 @@ pub async fn sticker_pack(id: String, name: String, version: Option<String>) -> 
     crate::stickers::pack(&id, &name, version.as_deref().unwrap_or("1"))
         .await
         .map_err(err)
+}
+
+/// Every emoji package the account bought, without their emoji.
+#[tauri::command]
+pub async fn emoji_packs(state: S<'_>) -> R<Vec<EmojiPack>> {
+    let s = state.inner().clone();
+    if s.demo {
+        return Ok(vec![]);
+    }
+    crate::stickers::emoji_packs(&s).await.map_err(err)
+}
+
+/// One bought emoji package's emoji, loaded when a picker opens it.
+#[tauri::command]
+pub async fn emoji_pack(id: String) -> R<Vec<PackEmoji>> {
+    if !crate::emoji::safe_id(&id) {
+        return Err("invalid_emoji".into());
+    }
+    crate::stickers::emoji_pack(&id).await.map_err(err)
 }
 
 /// A file [`send_files`] couldn't send, and why, in Thai.
@@ -844,19 +863,11 @@ fn parse_react_arg(name: &str) -> Result<ReactArg, String> {
     }
     let product_id = parts[0].to_string();
     let emoji_id = parts[1].to_string();
-    let version = parts.get(2).and_then(|v| v.parse().ok()).unwrap_or(1_i64);
-    let resource_type = if parts.get(3) == Some(&"1") { 2 } else { 1 }; // ANIMATION=2, STATIC=1
-    // Same catalog as the emoji / reaction pack picker.
-    let catalog: serde_json::Value =
-        serde_json::from_str(include_str!("../../src/lib/basicEmoji.json"))
-            .map_err(|_| "bad_reaction".to_string())?;
-    let expected = catalog["productId"].as_str().unwrap_or_default();
-    let count = catalog["count"].as_u64().unwrap_or(0);
-    let number = emoji_id.parse::<u64>().map_err(|_| "bad_reaction".to_string())?;
-    if product_id != expected || number == 0 || number > count || format!("{number:03}") != emoji_id
-    {
+    if !crate::emoji::safe_id(&product_id) || !crate::emoji::safe_id(&emoji_id) {
         return Err("bad_reaction".into());
     }
+    let version = parts.get(2).and_then(|v| v.parse().ok()).unwrap_or(1_i64);
+    let resource_type = if parts.get(3) == Some(&"1") { 2 } else { 1 }; // ANIMATION=2, STATIC=1
     Ok(ReactArg::Paid {
         product_id,
         emoji_id,

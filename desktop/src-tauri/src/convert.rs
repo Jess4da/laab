@@ -153,9 +153,8 @@ pub fn reaction_kind(reaction_type: &Json) -> String {
 
 /// [`reaction_kind`] of a paid reaction.
 pub fn paid_kind(paid: Option<&line_rs::client::message::PaidReaction>) -> String {
-    let safe = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     match paid {
-        Some(p) if safe(&p.product_id) && safe(&p.emoji_id) => {
+        Some(p) if crate::emoji::safe_id(&p.product_id) && crate::emoji::safe_id(&p.emoji_id) => {
             format!("PAID:{}:{}:{}:{}", p.product_id, p.emoji_id, p.version, u8::from(p.animated))
         }
         _ => "PAID".into(),
