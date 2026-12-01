@@ -161,6 +161,30 @@ export interface StickerPack {
   stickers: Sticker[];
 }
 
+/** One emoji of a pack; `name` is LINE's alt text, empty when it has none. */
+export interface PackEmoji {
+  id: string;
+  name: string;
+}
+
+/** An owned emoji (sticon) pack, without its emoji until the picker opens it. */
+export interface EmojiPack {
+  id: string;
+  name: string;
+  version: number;
+  animated: boolean;
+  emojis: PackEmoji[];
+}
+
+/** One emoji as it is sent or reacted with, with its pack's version and kind. */
+export interface EmojiRef {
+  productId: string;
+  emojiId: string;
+  version: number;
+  animated: boolean;
+  name: string;
+}
+
 export interface Profile {
   mid: string;
   displayName: string;
