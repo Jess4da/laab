@@ -50,6 +50,8 @@ permissions:
 
 jobs:
   release:
+    # macOS releases come from softnetics/laab only; this fork releases Windows (windows-release.yml).
+    if: github.repository == 'softnetics/laab'
     runs-on: macos-15
     timeout-minutes: 60
     env:
