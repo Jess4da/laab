@@ -1,40 +1,43 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, mediaUrl, q, queryClient } from "../lib/api";
-import basicEmoji from "../lib/basicEmoji.json";
-import { FREE_PACK, emojiRef } from "../lib/emoji";
-import type { Sticker } from "../lib/types";
+import {
+  FREE_PACK,
+  emojiRef,
+  packTabUrl,
+  readRecentEmoji,
+  rememberEmoji,
+  withFreePack,
+} from "../lib/emoji";
+import type { EmojiPack, EmojiRef, Sticker } from "../lib/types";
 import { notice } from "../lib/ui";
 import { ClockIcon, CloseIcon } from "./Icons";
 import { Spinner } from "./kit";
-
-const EMOJI_RECENT_KEY = "laab.emojiRecent";
-const EMOJI_RECENT_MAX = 35;
-const emojiIds = Array.from({ length: basicEmoji.count }, (_, i) => String(i + 1).padStart(3, "0"));
-const emojiSrc = (id: string) =>
-  `https://stickershop.line-scdn.net/sticonshop/v1/sticon/${basicEmoji.productId}/android/${id}.png`;
-const packTabSrc = `https://stickershop.line-scdn.net/sticonshop/v1/sticon/${basicEmoji.productId}/android/tab_on.png`;
-
-function readRecent(): string[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(EMOJI_RECENT_KEY) ?? "[]");
-    if (!Array.isArray(raw)) return [];
-    return raw.filter((id): id is string => typeof id === "string" && emojiIds.includes(id)).slice(0, EMOJI_RECENT_MAX);
-  } catch {
-    return [];
-  }
-}
-
-function rememberRecent(id: string) {
-  const next = [id, ...readRecent().filter((x) => x !== id)].slice(0, EMOJI_RECENT_MAX);
-  localStorage.setItem(EMOJI_RECENT_KEY, JSON.stringify(next));
-  return next;
-}
 
 /** Shelf pack/recent button. Active = filled field tile; idle has no chrome. */
 const shelfTile =
   "grid h-8 w-8 shrink-0 place-items-center rounded-[9px] text-secondary hover:bg-field hover:text-primary focus-visible:outline-2 focus-visible:outline-line-green";
 const shelfActive = "bg-field text-primary hover:bg-field hover:text-primary";
+
+/**
+ * A pack's emoji. Packages come without their emoji; the one opened loads them.
+ * Mirrors the lazy `StickerPacks` query.
+ */
+export function usePackEmojis(pack: EmojiPack | undefined) {
+  const lazy = !!pack && pack.emojis.length === 0;
+  const query = useQuery({
+    queryKey: ["emoji-pack", pack?.id],
+    queryFn: () => api.emojiPack(pack!.id),
+    enabled: lazy,
+    staleTime: Infinity,
+  });
+  return {
+    emojis: lazy ? (query.data ?? []) : (pack?.emojis ?? []),
+    loading: lazy && query.isLoading,
+    error: lazy ? query.error : null,
+    refetch: query.refetch,
+  };
+}
 
 export function StickerPanel({ chatId, onClose }: { chatId: string; onClose: () => void }) {
   const [mode, setMode] = useState<"stickers" | "emoji">("stickers");
@@ -68,19 +71,30 @@ export function StickerPanel({ chatId, onClose }: { chatId: string; onClose: () 
 function EmojiPicker({ chatId }: { chatId: string }) {
   const sending = useRef(false);
   const [pending, setPending] = useState<string | null>(null);
-  const [shelf, setShelf] = useState<"recent" | "pack">("pack");
-  const [recent, setRecent] = useState(readRecent);
-  const ids = shelf === "recent" ? recent : emojiIds;
+  const { data: owned, error: packsError, refetch: refetchPacks } = useQuery(q.emojiPacks);
+  const packs = withFreePack(owned);
+  const [shelf, setShelf] = useState<string>(FREE_PACK.id);
+  useEffect(() => {
+    if (shelf !== "recent" && !packs.some((p) => p.id === shelf)) setShelf(FREE_PACK.id);
+  }, [packs, shelf]);
+  const current = packs.find((p) => p.id === shelf);
+  const { emojis, loading, error, refetch: refetchPack } = usePackEmojis(current);
+  const [recent, setRecent] = useState(readRecentEmoji);
+  const refs = shelf === "recent" ? recent : current ? emojis.map((e) => emojiRef(current, e)) : [];
 
-  const send = async (id: string) => {
+  const send = async (ref: EmojiRef) => {
+    const id = `${ref.productId}:${ref.emojiId}`;
     if (sending.current) return;
     sending.current = true;
     setPending(id);
     try {
-      await api.sendEmoji(chatId, emojiRef(FREE_PACK, FREE_PACK.emojis.find((e) => e.id === id) ?? { id, name: "" }));
-      setRecent(rememberRecent(id));
+      await api.sendEmoji(chatId, ref);
+      setRecent(rememberEmoji(ref));
     } catch (e) {
-      notice(`ส่งอิโมจิไม่สำเร็จ: ${errorText(e)} กรุณาลองอีกครั้ง`);
+      if (errorText(e) === "emoji_not_owned") {
+        notice("อิโมจินี้ไม่ได้อยู่ในบัญชีของคุณ");
+        queryClient.invalidateQueries({ queryKey: ["emoji-packs"] });
+      } else notice(`ส่งอิโมจิไม่สำเร็จ: ${errorText(e)} กรุณาลองอีกครั้ง`);
     } finally {
       sending.current = false;
       setPending(null);
@@ -99,39 +113,77 @@ function EmojiPicker({ chatId }: { chatId: string }) {
         >
           <ClockIcon size={15} strokeWidth={2} />
         </button>
-        <button
-          title="อิโมจิ LINE"
-          aria-label="อิโมจิ LINE"
-          aria-pressed={shelf === "pack"}
-          onClick={() => setShelf("pack")}
-          className={`${shelfTile} ${shelf === "pack" ? shelfActive : ""}`}
-        >
-          <img src={packTabSrc} alt="" className="h-6 w-6 object-contain" draggable={false} />
-        </button>
+        <div className="flex flex-1 gap-2.5 overflow-x-auto">
+          {packs.map((p) => (
+            <button
+              key={p.id}
+              title={p.name}
+              aria-label={p.name}
+              aria-pressed={shelf === p.id}
+              onClick={() => setShelf(p.id)}
+              className={`${shelfTile} ${shelf === p.id ? shelfActive : ""}`}
+            >
+              <img src={packTabUrl(p.id)} alt="" className="h-6 w-6 object-contain" draggable={false} />
+            </button>
+          ))}
+          {packsError && (
+            <button
+              className="shrink-0 rounded-md bg-field px-2 py-1 text-[12px] text-secondary"
+              onClick={() => refetchPacks()}
+            >
+              โหลดอิโมจิที่ซื้อไม่ได้ ลองอีกครั้ง
+            </button>
+          )}
+        </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2" aria-label="อิโมจิ LINE" aria-busy={pending !== null}>
+      <div
+        className="min-h-0 flex-1 overflow-y-auto px-3 py-2"
+        aria-label={current?.name ?? "อิโมจิล่าสุด"}
+        aria-busy={pending !== null}
+      >
         {shelf === "recent" && recent.length === 0 ? (
           <div className="grid h-full place-items-center px-6 text-center text-[13px] text-secondary">
             ยังไม่มีอิโมจิล่าสุด ส่งจากชุดอิโมจิเพื่อเก็บไว้ที่นี่
           </div>
+        ) : loading ? (
+          <div className="grid h-full place-items-center">
+            <Spinner size={18} />
+          </div>
+        ) : error ? (
+          <div className="flex h-full flex-col items-center justify-center gap-2 text-[13px] text-secondary">
+            โหลดอิโมจิชุดนี้ไม่ได้
+            <button className="rounded-md bg-field px-3 py-1 text-primary" onClick={() => refetchPack()}>
+              ลองอีกครั้ง
+            </button>
+          </div>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(40px,1fr))] gap-1">
-            {ids.map((id) => (
-              <button
-                key={id}
-                title={`ส่งอิโมจิ LINE ${id}`}
-                aria-label={`ส่งอิโมจิ LINE ${id}`}
-                disabled={pending !== null}
-                onClick={() => send(id)}
-                className="grid h-10 place-items-center rounded-md hover:bg-field focus-visible:outline-2 focus-visible:outline-line-green disabled:opacity-50"
-              >
-                {pending === id ? (
-                  <Spinner size={16} />
-                ) : (
-                  <img src={emojiSrc(id)} alt="" loading="lazy" className="h-7 w-7 object-contain" draggable={false} />
-                )}
-              </button>
-            ))}
+            {refs.map((ref) => {
+              const id = `${ref.productId}:${ref.emojiId}`;
+              const label = `ส่งอิโมจิ ${ref.name || ref.emojiId}`;
+              return (
+                <button
+                  key={id}
+                  title={label}
+                  aria-label={label}
+                  disabled={pending !== null}
+                  onClick={() => send(ref)}
+                  className="grid h-10 place-items-center rounded-md hover:bg-field focus-visible:outline-2 focus-visible:outline-line-green disabled:opacity-50"
+                >
+                  {pending === id ? (
+                    <Spinner size={16} />
+                  ) : (
+                    <img
+                      src={mediaUrl.sticon(ref.productId, ref.emojiId, ref.version)}
+                      alt=""
+                      loading="lazy"
+                      className="h-7 w-7 object-contain"
+                      draggable={false}
+                    />
+                  )}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
