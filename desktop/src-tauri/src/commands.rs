@@ -2325,7 +2325,21 @@ pub fn viewer_payload(state: S<'_>) -> serde_json::Value {
 
 #[tauri::command]
 pub fn quit(app: tauri::AppHandle) {
-    app.exit(0);
+    crate::quit(&app);
+}
+
+/// Whether LAAB starts, hidden in the tray, when the user logs in.
+#[tauri::command]
+pub fn autostart(app: tauri::AppHandle) -> R<bool> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(err)
+}
+
+#[tauri::command]
+pub fn set_autostart(app: tauri::AppHandle, on: bool) -> R<()> {
+    use tauri_plugin_autostart::ManagerExt;
+    let launcher = app.autolaunch();
+    if on { launcher.enable() } else { launcher.disable() }.map_err(err)
 }
 
 #[tauri::command]

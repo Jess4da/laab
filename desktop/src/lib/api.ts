@@ -235,6 +235,8 @@ export const api = {
   viewerPayload: () => invoke<ViewerPayload | null>("viewer_payload"),
   showMessage: (chatId: string, messageId: string) => invoke<void>("show_message", { chatId, messageId }),
   quit: () => invoke<void>("quit"),
+  autostart: () => invoke<boolean>("autostart"),
+  setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
   openPath: (path: string) => invoke<void>("open_path", { path }),
   revealPath: (path: string) => invoke<void>("reveal_path", { path }),
   cacheSize: () => invoke<number>("cache_size"),
@@ -264,6 +266,7 @@ export const q = {
   stickers: queryOptions({ queryKey: ["stickers"], queryFn: api.stickers, staleTime: 10 * 60_000 }),
   isDemo: queryOptions({ queryKey: ["demo"], queryFn: api.isDemo }),
   analytics: queryOptions({ queryKey: ["analytics"], queryFn: api.analyticsStatus }),
+  autostart: queryOptions({ queryKey: ["autostart"], queryFn: api.autostart }),
   mcp: queryOptions({ queryKey: ["mcp"], queryFn: api.mcpSettings }),
   mcpActivity: queryOptions({ queryKey: ["mcp-activity"], queryFn: api.mcpActivity }),
 };
