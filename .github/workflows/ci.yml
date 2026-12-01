@@ -46,3 +46,42 @@ jobs:
       - name: Backend
         working-directory: desktop/src-tauri
         run: cargo test
+
+  # Windows builds come from this fork (Jess4da/laab) only.
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Frontend
+        working-directory: desktop
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec tsc --noEmit
+          pnpm test
+
+      # OpenSSL (vendored for SQLCipher) needs Strawberry Perl, which the
+      # runner has; Git's perl, earlier on PATH in bash, can't build it.
+      - name: Backend
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        env:
+          OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+        run: cargo test

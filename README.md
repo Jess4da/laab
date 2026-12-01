@@ -1,8 +1,13 @@
 # LAAB (ลาบ)
 
-A LINE client for macOS. It's a Tauri app (React and Rust) that talks to LINE
-through [line-rs](https://github.com/softnetics/line-rs). The code is in
-`desktop/`; [`desktop/README.md`](desktop/README.md) has the developer notes.
+A LINE client for macOS and Windows. It's a Tauri app (React and Rust) that
+talks to LINE through [line-rs](https://github.com/softnetics/line-rs). The
+code is in `desktop/`; [`desktop/README.md`](desktop/README.md) has the
+developer notes.
+
+This is [Jess4da/laab](https://github.com/Jess4da/laab), a fork of
+[softnetics/laab](https://github.com/softnetics/laab) that adds Windows. The
+macOS app is theirs; Windows builds come only from this fork.
 
 ![LAAB in demo mode, with made-up chats: the Work folder open in the chat list, and a group chat with an announcement, reactions, read receipts and a call](docs/screenshot.png)
 
@@ -12,8 +17,10 @@ through [line-rs](https://github.com/softnetics/line-rs). The code is in
 
 ## Install
 
+### macOS
+
 Download the latest `.dmg` from
-[Releases](https://github.com/softnetics/laab/releases/latest), open it, and
+[softnetics/laab Releases](https://github.com/softnetics/laab/releases/latest), open it, and
 drag LAAB.app into Applications. It needs macOS 11 or later on Apple silicon.
 Releases are signed with a Developer ID and notarized by Apple.
 
@@ -31,24 +38,52 @@ To build it yourself you need Rust and pnpm:
 open dist/LAAB.app
 ```
 
+### Windows
+
+Download `LAAB-<version>-windows-x64.exe` from this fork's
+[Releases](https://github.com/Jess4da/laab/releases) (tags `windows-v…`), put
+it in a folder of its own, and run it. It needs Windows 10 or 11 on x64 with
+the WebView2 runtime, which Windows 11 and an up-to-date Windows 10 already
+have.
+
+- There's no installer: the `.exe` is the whole app. Keep it where it is,
+  because each launch points `laab://` links at the copy you ran.
+- The `.exe` isn't code-signed, so SmartScreen may warn the first time. Click
+  **More info**, then **Run anyway**.
+- It doesn't update itself. Download the next release and replace the `.exe`.
+
+To build it yourself you need Rust, Node, pnpm, the MSVC build tools and
+[Strawberry Perl](https://strawberryperl.com) (Git Bash's perl can't build
+the encrypted database):
+
+```powershell
+cd desktop
+pnpm install
+pnpm tauri build --no-bundle   # src-tauri\target\release\laab.exe
+```
+
+More Windows notes are in [`desktop/README.md`](desktop/README.md#windows).
+
 ## Using it
 
 Sign in with a QR code (scan it with LINE on your phone), or with your email
-or phone number. **⌘K** searches chats, messages and file names in what has
-synced so far. Right-click a chat or a message for its commands.
+or phone number. **⌘K** (**Ctrl+K** on Windows) searches chats, messages and
+file names in what has synced so far. Right-click a chat or a message for its
+commands.
 
 On first launch macOS asks whether LAAB may use the Keychain. Click **Always
 Allow**; if you click Deny, LAAB can't open until you allow it. A build you
 make yourself without a Developer ID certificate is signed ad hoc, and macOS
-asks again after every new build.
+asks again after every new build. Windows doesn't ask.
 
 ## Your data
 
-Everything lives in `~/Library/Application Support/Laab/`:
+Everything lives in `~/Library/Application Support/Laab/` on macOS and
+`%APPDATA%\Laab\` on Windows:
 
 - `laab.sqlite` holds chats, messages, the search index and the LINE session.
-  It's encrypted with SQLCipher, and the key is in the Keychain
-  (`tech.softnetics.laab` / `database-key`).
+  It's encrypted with SQLCipher, and the key is in the Keychain on macOS and
+  in Credential Manager on Windows (`tech.softnetics.laab` / `database-key`).
 - `cache/` holds photos, videos, files and profile pictures, encrypted with
   the same key. Stickers aren't encrypted because they're public files.
 - A file you open in another app is a temporary copy that LAAB deletes when
@@ -70,7 +105,10 @@ The Raycast extension in `raycast/` reads the same database. It needs
   in [`desktop/README.md`](desktop/README.md#not-yet-tested-with-a-real-line-account).
 - LINE's protocol has no public documentation, so a change on LINE's side
   can break LAAB without warning.
-- Apple silicon only.
+- macOS: Apple silicon only.
+- Windows: x64 only, with no installer, code signing or automatic updates.
+  Notifications appear under PowerShell's name, and HEIC photos need
+  Microsoft's HEIF and HEVC extensions.
 
 ## Releasing
 
@@ -91,6 +129,12 @@ Start from a `main` that matches `origin/main`, with `gh` signed in:
 installed apps don't update to pre-releases. You can also start the workflow
 from the Actions tab; tick **dry run** to build and notarize without
 publishing, and the files show up as a workflow artifact.
+
+Windows builds are released from this fork only, by
+`.github/workflows/windows-release.yml`. Start it from the Actions tab with a
+version: it tests, builds `laab.exe` on a Windows runner, and publishes it as
+the release `windows-v<version>`. **dry run** builds without publishing, and
+the `.exe` shows up as a workflow artifact. It needs no secrets.
 
 The workflow needs these repository secrets:
 

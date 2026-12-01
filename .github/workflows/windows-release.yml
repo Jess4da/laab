@@ -1,0 +1,120 @@
+# Test and build laab.exe on Windows, then publish it as the GitHub release
+# windows-v<version> on this fork (Jess4da/laab). Start it from the Actions tab.
+#
+# The version is set for the build only (scripts/bump-version.sh) and not
+# committed. The release is tagged at the commit it was built from. A dry run
+# uploads the .exe as a workflow artifact and publishes nothing.
+#
+# The .exe is not code-signed and does not update itself; it needs no secrets.
+name: Windows release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, like 0.5.4 or 0.5.4-win.1
+        required: true
+        type: string
+      dry_run:
+        description: Build only; publish nothing
+        type: boolean
+        default: false
+
+concurrency:
+  group: windows-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'Jess4da/laab'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      INPUT_VERSION: ${{ inputs.version }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the version
+        id: v
+        shell: bash
+        run: |
+          version="${INPUT_VERSION#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+            { echo "::error::version must look like 1.2.3 or 1.2.3-win.1, not $INPUT_VERSION"; exit 1; }
+          tag="windows-v$version"
+          if [[ "$DRY_RUN" != true ]] && git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "::error::$tag already exists"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # Git checks the scripts out with CRLF on Windows; bash needs LF.
+          sed -i 's/\r$//' scripts/bump-version.sh
+          ./scripts/bump-version.sh "$version"
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: desktop/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: Test
+        shell: pwsh
+        env:
+          OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+        run: |
+          cd desktop
+          pnpm install --frozen-lockfile
+          pnpm exec tsc --noEmit
+          pnpm test
+          cd src-tauri
+          cargo test
+
+      - name: Build
+        working-directory: desktop
+        shell: pwsh
+        env:
+          OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+        run: |
+          pnpm tauri build --no-bundle
+          New-Item -ItemType Directory -Force ../dist | Out-Null
+          Copy-Item src-tauri/target/release/laab.exe "../dist/LAAB-${{ steps.v.outputs.version }}-windows-x64.exe"
+
+      - name: Upload the build
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LAAB-${{ steps.v.outputs.version }}-windows-x64
+          path: dist/*.exe
+
+      - name: Publish the release
+        if: env.DRY_RUN != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          prerelease=()
+          [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
+          notes="LAAB $VERSION for Windows 10 and 11 (x64), built from $GITHUB_SHA.
+
+          Download the .exe, put it in a folder of its own and run it. It isn't code-signed, so SmartScreen may warn: click **More info**, then **Run anyway**. It doesn't update itself; replace the .exe with the next release."
+          gh release create "$TAG" dist/*.exe \
+            --target "$GITHUB_SHA" \
+            --title "LAAB $VERSION for Windows" \
+            --notes "$notes" \
+            "${prerelease[@]}"

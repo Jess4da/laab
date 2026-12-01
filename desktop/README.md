@@ -64,13 +64,14 @@ To build the `.app`, run `./scripts/build-desktop.sh` (it takes the version from
 
 Runs from source on Windows 10/11 x64. No installer yet.
 
-- Needs [Strawberry Perl](https://strawberryperl.com) (vendored OpenSSL for SQLCipher; Git Bash's perl can't build it), MSVC build tools, Rust, Node and pnpm.
+- Needs [Strawberry Perl](https://strawberryperl.com) (vendored OpenSSL for SQLCipher; Git Bash's perl can't build it), MSVC build tools, Rust, Node and pnpm. If another perl comes first on `PATH`, point the build at Strawberry's with `OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe`, as CI does.
 - Demo: `pnpm tauri dev -- -- --demo`. Release exe: `pnpm tauri build --no-bundle`, then run `src-tauri/target/release/laab.exe`.
 - Data lives in `%APPDATA%\Laab`. The database key is in Credential Manager (`tech.softnetics.laab` / `database-key`).
 - MCP uses the named pipe `\\.\pipe\laab-mcp-<hash of the data folder>`, and `laab.exe mcp` starts LAAB if it isn't running.
 - `laab://` is registered for the running exe on each launch (`HKCU\Software\Classes\laab`).
 - Notifications are toasts under PowerShell's app id until an installer registers LAAB's own.
 - HEIC photos need Microsoft's HEIF and HEVC extensions; without them they stay unreadable.
+- CI tests on `windows-latest` next to macOS, and `.github/workflows/windows-release.yml` publishes `laab.exe` as a `windows-v<version>` release on the fork.
 
 ## Features
 
