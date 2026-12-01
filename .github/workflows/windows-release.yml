@@ -1,11 +1,15 @@
-# Test and build laab.exe on Windows, then publish it as the GitHub release
-# windows-v<version> on this fork (Jess4da/laab). Start it from the Actions tab.
+# Test and build the installer and laab.exe on Windows, then publish them as
+# the GitHub release windows-v<version> on this fork (Jess4da/laab). Start it
+# from the Actions tab.
 #
 # The version is set for the build only (scripts/bump-version.sh) and not
 # committed. The release is tagged at the commit it was built from. A dry run
-# uploads the .exe as a workflow artifact and publishes nothing.
+# uploads the files as a workflow artifact and publishes nothing.
 #
-# The .exe is not code-signed and does not update itself; it needs no secrets.
+# It publishes an NSIS installer that updates itself, its latest.json, and a
+# portable .exe that doesn't. Neither is code-signed. The updater files are
+# signed with the repo secrets TAURI_SIGNING_PRIVATE_KEY and
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD.
 name: Windows release
 
 on:
@@ -89,17 +93,44 @@ jobs:
         shell: pwsh
         env:
           OPENSSL_SRC_PERL: C:\Strawberry\perl\bin\perl.exe
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          pnpm tauri build --no-bundle
+          pnpm tauri build
+          $v = "${{ steps.v.outputs.version }}"
           New-Item -ItemType Directory -Force ../dist | Out-Null
-          Copy-Item src-tauri/target/release/laab.exe "../dist/LAAB-${{ steps.v.outputs.version }}-windows-x64.exe"
+          $setup = "src-tauri/target/release/bundle/nsis/LAAB_${v}_x64-setup.exe"
+          Copy-Item $setup "../dist/LAAB-$v-windows-x64-setup.exe"
+          Copy-Item "$setup.sig" "../dist/LAAB-$v-windows-x64-setup.exe.sig"
+          Copy-Item src-tauri/target/release/laab.exe "../dist/LAAB-$v-windows-x64.exe"
+
+      - name: Write latest.json
+        shell: bash
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          setup="LAAB-$VERSION-windows-x64-setup.exe"
+          cat > dist/latest.json <<JSON
+          {
+            "version": "$VERSION",
+            "pub_date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "platforms": {
+              "windows-x86_64-nsis": {
+                "signature": "$(tr -d '\r\n' < "dist/$setup.sig")",
+                "url": "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$setup"
+              }
+            }
+          }
+          JSON
+          rm "dist/$setup.sig"
 
       - name: Upload the build
         if: env.DRY_RUN == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: LAAB-${{ steps.v.outputs.version }}-windows-x64
-          path: dist/*.exe
+          path: dist/*
 
       - name: Publish the release
         if: env.DRY_RUN != 'true'
@@ -113,8 +144,8 @@ jobs:
           [[ "$VERSION" == *-* ]] && prerelease=(--prerelease)
           notes="LAAB $VERSION for Windows 10 and 11 (x64), built from $GITHUB_SHA.
 
-          Download the .exe, put it in a folder of its own and run it. It isn't code-signed, so SmartScreen may warn: click **More info**, then **Run anyway**. It doesn't update itself; replace the .exe with the next release."
-          gh release create "$TAG" dist/*.exe \
+          **Installer (recommended):** download \`LAAB-$VERSION-windows-x64-setup.exe\` and run it. It installs for your account only, needs no admin rights, and updates LAAB by itself from now on. **Portable:** \`LAAB-$VERSION-windows-x64.exe\` runs from any folder but never updates itself. Neither is code-signed, so SmartScreen may warn: click **More info**, then **Run anyway**."
+          gh release create "$TAG" dist/*.exe dist/latest.json \
             --target "$GITHUB_SHA" \
             --title "LAAB $VERSION for Windows" \
             --notes "$notes" \

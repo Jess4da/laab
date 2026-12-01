@@ -1,0 +1,16 @@
+{
+  "bundle": {
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": { "installMode": "currentUser" }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhDNzI4MjQzMTQwMTk3NzUKUldSMWx3RVVRNEp5ako5dWhXdi9FZFZMcUJVVFprMmhWTDc2MVlXTW5IL1ZPMlN6RmtORDZZajQK",
+      "endpoints": ["https://github.com/Jess4da/laab/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

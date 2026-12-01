@@ -1,7 +1,8 @@
-import { getVersion } from "@tauri-apps/api/app";
+import { BundleType, getBundleType, getVersion } from "@tauri-apps/api/app";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { createStore, useStore } from "@tanstack/react-store";
+import { isWindows } from "./platform";
 
 const CHECK_EVERY_MS = 30 * 60 * 1000;
 
@@ -12,6 +13,10 @@ let lastCheck = 0;
 let running: Promise<void> | null = null;
 /** Told the version as soon as a check finds one, before it downloads. */
 let onFound: ((version: string) => void) | null = null;
+
+/** Only an installed copy can update: the portable Windows .exe has no
+ *  installer to update through. */
+const selfUpdates = async () => !isWindows || (await getBundleType()) === BundleType.Nsis;
 
 async function checkOnce() {
   if (ready.state) return;
@@ -38,11 +43,14 @@ function checkShared() {
 export function startUpdateChecks() {
   if (import.meta.env.DEV || started) return;
   started = true;
-  const run = () => checkShared().catch(() => {});
-  run();
-  setInterval(run, CHECK_EVERY_MS);
-  window.addEventListener("focus", () => {
-    if (Date.now() - lastCheck >= CHECK_EVERY_MS) run();
+  selfUpdates().then((ok) => {
+    if (!ok) return;
+    const run = () => checkShared().catch(() => {});
+    run();
+    setInterval(run, CHECK_EVERY_MS);
+    window.addEventListener("focus", () => {
+      if (Date.now() - lastCheck >= CHECK_EVERY_MS) run();
+    });
   });
 }
 
@@ -50,6 +58,7 @@ export function startUpdateChecks() {
  *  A newer version shows up in the update bar once it has downloaded. */
 export async function checkNow(say: (line: string) => void) {
   if (import.meta.env.DEV) return say("รุ่นพัฒนาไม่ตรวจหาอัปเดต");
+  if (!(await selfUpdates())) return say("LAAB แบบพกพาไม่อัปเดตตัวเอง ติดตั้งด้วยตัวติดตั้งจาก GitHub เพื่อรับอัปเดตอัตโนมัติ");
   say("กำลังตรวจหาอัปเดต…");
   onFound = (v) => say(`กำลังดาวน์โหลด LAAB ${v}…`);
   try {
