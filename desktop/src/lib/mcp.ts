@@ -1,3 +1,4 @@
+import { isWindows } from "./platform";
 import type { McpAccess, McpGroup, McpRule, McpRuleKind, McpSettings, McpSetup } from "./types";
 
 export const GROUPS: { id: McpGroup; label: string; hint: string }[] = [
@@ -45,13 +46,20 @@ export function resolve(s: McpSettings, g: McpGroup, scope: McpScope, skip?: Mcp
   return levelOf(ruleOf(settings, "type", scope.type), g) ?? fallback;
 }
 
+/** A word a shell needs no quoting for. */
+const SAFE = /^[\w@%+=:,./-]+$/;
+
 /** `'…'` around a shell word that needs it. */
-const shell = (w: string) => (/^[\w@%+=:,./-]+$/.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
+const shell = (w: string) => (SAFE.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`);
+
+/** The same for PowerShell, where `'…'` escapes `'` by doubling it. */
+const psShell = (w: string) => (SAFE.test(w) ? w : `'${w.replace(/'/g, "''")}'`);
 
 /** How to add LAAB to Claude Code and to apps configured with JSON. */
-export function setupSnippets(setup: McpSetup) {
-  const env = setup.env.map(([k, v]) => `-e ${shell(`${k}=${v}`)} `).join("");
-  const claudeCode = `claude mcp add laab ${env}-- ${[setup.command, ...setup.args].map(shell).join(" ")}`;
+export function setupSnippets(setup: McpSetup, windows = isWindows) {
+  const quote = windows ? psShell : shell;
+  const env = setup.env.map(([k, v]) => `-e ${quote(`${k}=${v}`)} `).join("");
+  const claudeCode = `claude mcp add laab ${env}-- ${[setup.command, ...setup.args].map(quote).join(" ")}`;
   const server: Record<string, unknown> = { command: setup.command, args: setup.args };
   if (setup.env.length) server.env = Object.fromEntries(setup.env);
   const json = JSON.stringify({ mcpServers: { laab: server } }, null, 2);

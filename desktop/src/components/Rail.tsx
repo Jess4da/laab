@@ -5,6 +5,7 @@ import { setAnalytics } from "../lib/analytics";
 import { api, errorText, q, queryClient, useChatList, useSession } from "../lib/api";
 import { unreadBadgeCount } from "../lib/chatList";
 import { openChat } from "../lib/nav";
+import { altModLabel } from "../lib/platform";
 import { notice, setUi, useUi } from "../lib/ui";
 import { ALL_CALENDARS } from "../lib/calendar";
 import { checkNow } from "../lib/updater";
@@ -63,7 +64,11 @@ export function Rail() {
       },
     });
   return (
-    <div className="drag flex h-full w-[62px] flex-col items-center gap-3 bg-rail pt-[44px] pb-3" data-tauri-drag-region data-rail>
+    <div
+      className="drag flex h-full w-[62px] flex-col items-center gap-3 bg-rail pt-[44px] pb-3 win:pt-3"
+      data-tauri-drag-region
+      data-rail
+    >
       <RailButton title="เพื่อน" active={page === "friends"} onClick={() => setUi({ railPage: "friends" })}>
         <PersonIcon size={23} />
       </RailButton>
@@ -111,7 +116,7 @@ export function Rail() {
               {dev && (
                 <Menu.Item className={itemClass} onClick={() => api.openLiffDevtools().catch((e) => notice(errorText(e)))}>
                   LIFF DevTools
-                  <span className="ml-auto text-secondary">⌥⌘L</span>
+                  <span className="ml-auto text-secondary">{altModLabel}L</span>
                 </Menu.Item>
               )}
               {analytics && analytics !== "unavailable" && (

@@ -155,7 +155,18 @@ pub fn run() {
     tracing::info!("LAAB starting");
     let demo = std::env::args().any(|a| a == "--demo") || std::env::var_os("LAAB_DEMO").is_some();
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Windows passes a clicked `laab://` link to a new process; hand it to
+    // the running one instead. Must be the first plugin.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        if let Some(w) = app.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }));
+    builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -218,7 +229,18 @@ pub fn run() {
             }
 
             use tauri_plugin_deep_link::DeepLinkExt;
+            // Without an installer, register `laab://` for this exe.
+            #[cfg(windows)]
+            if let Err(e) = app.deep_link().register_all() {
+                tracing::warn!("deep link register: {e}");
+            }
             let handle = app.handle().clone();
+            #[cfg(windows)]
+            if let Ok(Some(urls)) = app.deep_link().get_current() {
+                for url in urls {
+                    open_deep_link(&handle, url.as_str());
+                }
+            }
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
                     open_deep_link(&handle, url.as_str());

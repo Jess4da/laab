@@ -76,7 +76,7 @@ export function FriendsPage() {
   }, [friendList, list, q, me?.mid]);
   return (
     <div className="flex h-full flex-col bg-list">
-      <div className="drag px-4 pt-[34px] pb-2" data-tauri-drag-region>
+      <div className="drag px-4 pt-[34px] pb-2 win:pt-3" data-tauri-drag-region>
         <label className="no-drag flex h-8 items-center gap-2 rounded-md bg-field px-2.5 text-secondary">
           <SearchIcon size={14} />
           <input
@@ -125,7 +125,7 @@ export function FriendsPage() {
  *  groups by invite link and create groups (OpenChat is not supported). */
 export function AddFriendPage() {
   return (
-    <div className="flex h-full flex-col bg-list pt-[38px]">
+    <div className="flex h-full flex-col bg-list pt-[38px] win:pt-3">
       <button
         onClick={() => setUi({ sheet: { kind: "add-friend" } })}
         className="flex h-[50px] items-center gap-3 px-4 text-left text-[13.5px] hover:bg-row-hover"

@@ -47,4 +47,20 @@ describe("setupSnippets", () => {
       mcpServers: { laab: { command: "/Applications/My LAAB.app/Contents/MacOS/laab", args: ["mcp"], env: { LAAB_DATA_DIR: "/tmp/laab test" } } },
     });
   });
+  it("quotes PowerShell words with doubled apostrophes", () => {
+    const { claudeCode } = setupSnippets(
+      {
+        listening: false,
+        clients: 0,
+        socket: "\\\\.\\pipe\\laab",
+        command: "C:\\Program Files\\LAAB\\laab.exe",
+        args: ["mcp"],
+        env: [["LAAB_DATA_DIR", "D:\\laab's data"]],
+      },
+      true,
+    );
+    expect(claudeCode).toBe(
+      "claude mcp add laab -e 'LAAB_DATA_DIR=D:\\laab''s data' -- 'C:\\Program Files\\LAAB\\laab.exe' mcp",
+    );
+  });
 });

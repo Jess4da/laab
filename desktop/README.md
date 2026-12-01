@@ -60,6 +60,18 @@ cd src-tauri && cargo test      # store, message conversion, LIFF, notification 
 
 To build the `.app`, run `./scripts/build-desktop.sh` (it takes the version from `package.json`; set `VERSION=` to override it). It writes `dist/LAAB.app`, signed with the Developer ID certificate in your Keychain if there is one and ad hoc otherwise.
 
+### Windows
+
+Runs from source on Windows 10/11 x64. No installer yet.
+
+- Needs [Strawberry Perl](https://strawberryperl.com) (vendored OpenSSL for SQLCipher; Git Bash's perl can't build it), MSVC build tools, Rust, Node and pnpm.
+- Demo: `pnpm tauri dev -- -- --demo`. Release exe: `pnpm tauri build --no-bundle`, then run `src-tauri/target/release/laab.exe`.
+- Data lives in `%APPDATA%\Laab`. The database key is in Credential Manager (`tech.softnetics.laab` / `database-key`).
+- MCP uses the named pipe `\\.\pipe\laab-mcp-<hash of the data folder>`, and `laab.exe mcp` starts LAAB if it isn't running.
+- `laab://` is registered for the running exe on each launch (`HKCU\Software\Classes\laab`).
+- Notifications are toasts under PowerShell's app id until an installer registers LAAB's own.
+- HEIC photos need Microsoft's HEIF and HEVC extensions; without them they stay unreadable.
+
 ## Features
 
 - A resizable chat list (double-click the edge to reset it), LINE-style bubble tails, "อ่านแล้ว" (Read) above the time, Shift-Return for a new line

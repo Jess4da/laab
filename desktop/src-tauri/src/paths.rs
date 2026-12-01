@@ -74,8 +74,17 @@ impl Paths {
     }
 }
 
+#[cfg(unix)]
 pub fn mcp_socket(root: &Path) -> PathBuf {
     root.join("mcp.sock")
+}
+
+/// Windows: a named pipe per data folder, so demo and real instances differ.
+#[cfg(windows)]
+pub fn mcp_socket(root: &Path) -> PathBuf {
+    use sha2::{Digest, Sha256};
+    let hash = hex::encode(Sha256::digest(root.to_string_lossy().as_bytes()));
+    PathBuf::from(format!(r"\\.\pipe\laab-mcp-{}", &hash[..16]))
 }
 
 pub fn private_dir(path: &Path) -> Result<()> {

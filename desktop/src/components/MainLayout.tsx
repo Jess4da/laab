@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, errorText, useChatList, useLoginPage, useSession } from "../lib/api";
 import { adjacentChat } from "../lib/chatList";
 import { openChat } from "../lib/nav";
+import { isWindows } from "../lib/platform";
 import { LAST_CHAT_KEY, notice, setUi, ui, useUi } from "../lib/ui";
 import { foldChat, foldIfNarrow, unfoldChat } from "../lib/fold";
 import { askAboutAnalytics } from "../lib/analytics";
@@ -88,10 +89,12 @@ export function MainLayout({ chatId }: { chatId: string | null }) {
 
   useHotkey("Mod+K", () => setUi({ searchOpen: true, searchInitial: "" }));
   useHotkey("Mod+R", () => api.refresh(true).catch((e) => notice(errorText(e))));
-  // ⌥⌘L: LIFF DevTools. By key code, since ⌥L types "¬".
+  // ⌥⌘L on macOS, Ctrl+Alt+L on Windows: LIFF DevTools. By key code, since
+  // ⌥L types "¬".
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === "KeyL" && e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey) {
+      const combo = isWindows ? e.ctrlKey && e.altKey && !e.metaKey : e.metaKey && e.altKey && !e.ctrlKey;
+      if (e.code === "KeyL" && combo && !e.shiftKey) {
         e.preventDefault();
         api.openLiffDevtools().catch((err) => notice(errorText(err)));
       }

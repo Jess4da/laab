@@ -3,7 +3,7 @@
 //! message media are encrypted on disk (`vault.rs`); stickers are public and
 //! stay plain.
 //!
-//! URLs (`media://localhost/...` on macOS):
+//! URLs (`media://localhost/...` on macOS, `http://media.localhost/...` on Windows):
 //!   /avatar/<mid>?p=<picturePath>
 //!   /message/<chatId>/<messageId>?preview=1
 //!   /sticker/<stickerId>?anim=1
@@ -151,7 +151,49 @@ fn convert_heic(data: &[u8]) -> Option<Vec<u8>> {
         .and_then(|_| std::fs::read(&output).ok())
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows: decode with WIC (needs Microsoft's HEIF/HEVC extensions) and
+/// encode JPEG, all in memory.
+#[cfg(windows)]
+fn convert_heic(data: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::*;
+    use windows::Win32::UI::Shell::SHCreateMemStream;
+
+    // SAFETY: plain COM calls on objects this function owns.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let factory: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let input = SHCreateMemStream(Some(data))?;
+        let decoder = factory
+            .CreateDecoderFromStream(&input, std::ptr::null(), WICDecodeMetadataCacheOnDemand)
+            .ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let output = SHCreateMemStream(None)?;
+        let encoder = factory.CreateEncoder(&GUID_ContainerFormatJpeg, std::ptr::null()).ok()?;
+        encoder.Initialize(&output, WICBitmapEncoderNoCache).ok()?;
+        let mut target = None;
+        encoder.CreateNewFrame(&mut target, std::ptr::null_mut()).ok()?;
+        let target = target?;
+        target.Initialize(None).ok()?;
+        target.WriteSource(&frame, std::ptr::null()).ok()?;
+        target.Commit().ok()?;
+        encoder.Commit().ok()?;
+        let mut stat = STATSTG::default();
+        output.Stat(&mut stat, STATFLAG_NONAME).ok()?;
+        output.Seek(0, STREAM_SEEK_SET, None).ok()?;
+        let mut jpeg = vec![0u8; stat.cbSize as usize];
+        let mut read = 0u32;
+        output
+            .Read(jpeg.as_mut_ptr().cast(), jpeg.len() as u32, Some(&mut read))
+            .ok()
+            .ok()?;
+        jpeg.truncate(read as usize);
+        (!jpeg.is_empty()).then_some(jpeg)
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn convert_heic(_: &[u8]) -> Option<Vec<u8>> {
     None
 }

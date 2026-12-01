@@ -1,9 +1,11 @@
 import { api, errorText, q, queryClient } from "./api";
+import { isWindows } from "./platform";
 import { notice, setUi } from "./ui";
 
 /** What the statistics contain; shown when asking and kept in the README. */
-const ABOUT =
-  "ส่งจำนวนครั้งที่ใช้แต่ละฟีเจอร์ต่อวัน และรายงานเมื่อแอปขัดข้อง พร้อมเวอร์ชันของแอปและ macOS\n\nไม่ส่งข้อความ ชื่อ บัญชี LINE หรือรายชื่อแชท ปิดได้ทุกเมื่อในเมนู ⋯";
+const ABOUT = `ส่งจำนวนครั้งที่ใช้แต่ละฟีเจอร์ต่อวัน และรายงานเมื่อแอปขัดข้อง พร้อมเวอร์ชันของแอปและ ${
+  isWindows ? "Windows" : "macOS"
+}\n\nไม่ส่งข้อความ ชื่อ บัญชี LINE หรือรายชื่อแชท ปิดได้ทุกเมื่อในเมนู ⋯`;
 
 export async function setAnalytics(on: boolean) {
   await api.setAnalytics(on);

@@ -6,6 +6,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, errorText, q, queryClient, useChatList } from "../lib/api";
 import { GROUPS, TYPES, accessLabel, resolve, setupSnippets, type McpScope } from "../lib/mcp";
+import { isWindows } from "../lib/platform";
 import type { ChatList, McpAccess, McpGroup, McpRule, McpSettings } from "../lib/types";
 import { notice } from "../lib/ui";
 import { Avatar } from "./Avatar";
@@ -420,7 +421,7 @@ function ConnectTab() {
       <ul className="list-disc space-y-1 pr-3 pl-8 text-[12px] leading-snug text-secondary">
         <li>แอป AI จะเรียก LAAB ตัวนี้ ถ้า LAAB ไม่ได้เปิดอยู่จะถูกเปิดในพื้นหลังให้</li>
         <li>ทุกอย่างที่ AI ทำ ทำในชื่อบัญชี LINE ของคุณ “ถามก่อน” จะเปิดหน้าต่างให้คุณกดอนุญาตทุกครั้ง</li>
-        <li>โปรแกรมใดก็ได้ที่รันในบัญชีผู้ใช้ Mac นี้เชื่อมต่อได้ขณะเปิด MCP อยู่ ปิด MCP เมื่อไม่ได้ใช้</li>
+        <li>โปรแกรมใดก็ได้ที่รันในบัญชีผู้ใช้ {isWindows ? "Windows" : "Mac"} นี้เชื่อมต่อได้ขณะเปิด MCP อยู่ ปิด MCP เมื่อไม่ได้ใช้</li>
         <li>ข้อความในแชทมาจากคนอื่น อาจมีข้อความที่พยายามสั่ง AI ให้ทำสิ่งที่คุณไม่ได้ขอ จึงควรให้ “ถามก่อน” สำหรับการส่งและการจัดการ</li>
       </ul>
     </div>

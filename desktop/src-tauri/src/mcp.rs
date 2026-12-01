@@ -21,7 +21,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::{Emitter, Manager};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+#[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{broadcast, mpsc};
 use tokio::task::JoinSet;
@@ -348,6 +349,7 @@ pub fn shutdown(state: &AppState) {
     }
 }
 
+#[cfg(unix)]
 fn inode(path: &std::path::Path) -> Option<u64> {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).ok().map(|m| m.ino())
@@ -356,9 +358,13 @@ fn inode(path: &std::path::Path) -> Option<u64> {
 /// Delete the socket file only if it is still the one this instance bound.
 fn remove_own_socket(path: &std::path::Path) {
     let ours = lock(&RT.socket).take();
+    #[cfg(unix)]
     if ours.is_some() && inode(path) == ours {
         let _ = std::fs::remove_file(path);
     }
+    // Windows: a named pipe disappears with its last handle.
+    #[cfg(not(unix))]
+    let _ = (path, ours);
 }
 
 pub fn activity() -> Vec<Activity> {
@@ -410,7 +416,7 @@ pub fn setup(state: &AppState) -> Setup {
         .map(|d| vec![("LAAB_DATA_DIR".to_string(), d)])
         .unwrap_or_default();
     Setup {
-        listening: lock(&RT.listener).is_some() && state.paths.mcp_socket().exists(),
+        listening: lock(&RT.listener).is_some() && listening(&state.paths.mcp_socket()),
         clients: *lock(&RT.clients),
         socket: state.paths.mcp_socket().to_string_lossy().into_owned(),
         command: std::env::current_exe()
@@ -517,6 +523,18 @@ pub fn clip(s: &str, n: usize) -> String {
 
 // ---------------------------------------------------------------- server
 
+#[cfg(unix)]
+fn listening(path: &std::path::Path) -> bool {
+    path.exists()
+}
+
+/// A pipe has no file to look at; this instance created it if it set `socket`.
+#[cfg(windows)]
+fn listening(_: &std::path::Path) -> bool {
+    lock(&RT.socket).is_some()
+}
+
+#[cfg(unix)]
 async fn listen(state: Arc<AppState>) {
     let path = state.paths.mcp_socket();
     // A LAAB that is quitting still answers for a moment; wait for it
@@ -548,15 +566,7 @@ async fn listen(state: Arc<AppState>) {
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
-                    *lock(&RT.clients) += 1;
-                    let s = state.clone();
-                    conns.spawn(async move {
-                        serve(s.clone(), stream).await;
-                        let mut n = lock(&RT.clients);
-                        *n = n.saturating_sub(1);
-                    });
-                }
+                Ok((stream, _)) => spawn_conn(&mut conns, &state, stream),
                 Err(e) => {
                     tracing::warn!("MCP accept: {e}");
                     tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -567,8 +577,78 @@ async fn listen(state: Arc<AppState>) {
     }
 }
 
-async fn serve(state: Arc<AppState>, stream: UnixStream) {
-    let (read, mut write) = stream.into_split();
+/// Windows: a named pipe (`paths::mcp_socket`). Its default ACL lets only
+/// this user, SYSTEM and admins in; remote clients are refused.
+#[cfg(windows)]
+async fn listen(state: Arc<AppState>) {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    let path = state.paths.mcp_socket();
+    let create = |first: bool| {
+        ServerOptions::new()
+            .first_pipe_instance(first)
+            .reject_remote_clients(true)
+            .create(&path)
+    };
+    // A LAAB that is quitting still holds the pipe for a moment.
+    let mut tries = 0;
+    let mut server = loop {
+        match create(true) {
+            Ok(s) => break s,
+            Err(e) if tries < 20 => {
+                tries += 1;
+                tracing::debug!("MCP pipe busy: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            Err(e) => {
+                tracing::warn!("another LAAB already serves MCP at {}: {e}", path.display());
+                return;
+            }
+        }
+    };
+    *lock(&RT.socket) = Some(0);
+    tracing::info!("MCP listening");
+    let mut conns = JoinSet::new();
+    loop {
+        tokio::select! {
+            connected = server.connect() => match connected {
+                Ok(()) => match create(false) {
+                    Ok(next) => {
+                        let stream = std::mem::replace(&mut server, next);
+                        spawn_conn(&mut conns, &state, stream);
+                    }
+                    Err(e) => {
+                        tracing::warn!("MCP pipe: {e}");
+                        return;
+                    }
+                },
+                Err(e) => {
+                    tracing::warn!("MCP accept: {e}");
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+            },
+            Some(_) = conns.join_next(), if !conns.is_empty() => {}
+        }
+    }
+}
+
+fn spawn_conn<S>(conns: &mut JoinSet<()>, state: &Arc<AppState>, stream: S)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    *lock(&RT.clients) += 1;
+    let s = state.clone();
+    conns.spawn(async move {
+        serve(s, stream).await;
+        let mut n = lock(&RT.clients);
+        *n = n.saturating_sub(1);
+    });
+}
+
+async fn serve<S>(state: Arc<AppState>, stream: S)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (read, mut write) = tokio::io::split(stream);
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
         while let Some(mut line) = rx.recv().await {

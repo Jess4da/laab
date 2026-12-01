@@ -10,6 +10,7 @@ import { adjacentChat, isGroup, isKeepMemo } from "../lib/chatList";
 import { findHits } from "../lib/inChatSearch";
 import { closeChat, openChat } from "../lib/nav";
 import { isSealedUnreadable } from "../lib/notices";
+import { modLabel, shiftModLabel } from "../lib/platform";
 import { dismissTop, notice, setUi, ui } from "../lib/ui";
 import { Announcements } from "./Announcements";
 import { Bookmarks } from "./Bookmarks";
@@ -358,7 +359,7 @@ export function ChatView({ chatId, main }: { chatId: string; main: boolean }) {
     <div className="relative flex h-full flex-col bg-chat">
       {/* LINE for Mac: the header sits under a title-bar strip, level with
           the chat list's search box. */}
-      <div className="drag h-[56px] shrink-0" data-tauri-drag-region />
+      <div className="drag h-[56px] shrink-0 win:hidden" data-tauri-drag-region />
       <header className="drag flex h-[56px] shrink-0 items-center gap-1.5 px-4" data-tauri-drag-region>
         {badge && chat?.kind === "bot" && (
           <span title={badgeLabel[badge]} className={`no-drag shrink-0 ${badgeColor[badge]}`}>
@@ -394,7 +395,7 @@ export function ChatView({ chatId, main }: { chatId: string; main: boolean }) {
           <BookmarkIcon size={17} />
         </button>
         <button
-          title="ค้นหาในแชท ⌘F"
+          title={`ค้นหาในแชท ${modLabel}F`}
           onClick={openSearch}
           className="no-drag grid h-8 w-8 place-items-center text-secondary hover:text-primary"
         >
@@ -452,14 +453,14 @@ export function ChatView({ chatId, main }: { chatId: string; main: boolean }) {
               {search.debounced.trim() ? (hits.length ? `${search.index + 1}/${hits.length}` : "ไม่พบ") : ""}
             </span>
             <button
-              title="ผลถัดไป (เก่ากว่า) ⌘G"
+              title={`ผลถัดไป (เก่ากว่า) ${modLabel}G`}
               onClick={() => step(1)}
               className="grid h-6 w-5 place-items-center text-secondary hover:text-primary"
             >
               <ChevronIcon dir="up" size={13} />
             </button>
             <button
-              title="ผลก่อนหน้า (ใหม่กว่า) ⇧⌘G"
+              title={`ผลก่อนหน้า (ใหม่กว่า) ${shiftModLabel}G`}
               onClick={() => step(-1)}
               className="grid h-6 w-5 place-items-center text-secondary hover:text-primary"
             >

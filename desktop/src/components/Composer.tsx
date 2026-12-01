@@ -16,6 +16,7 @@ import {
   targets,
 } from "../lib/mentions";
 import type { ChatMember, DraftMention } from "../lib/types";
+import { isWindows } from "../lib/platform";
 import { pushDismiss, setUi, useUi } from "../lib/ui";
 import { Avatar } from "./Avatar";
 import { CloseIcon, PaperclipIcon, SmileIcon, WarningIcon } from "./Icons";
@@ -362,7 +363,7 @@ export const Composer = forwardRef<
     if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
     const silent = e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey;
-    if (pendingImages.length && !(pickerOpen && candidates.length) && e.key === "Enter" && (plain || silent || (e.metaKey && !e.shiftKey))) {
+    if (pendingImages.length && !(pickerOpen && candidates.length) && e.key === "Enter" && (plain || silent || ((isWindows ? e.ctrlKey : e.metaKey) && !e.shiftKey))) {
       e.preventDefault();
       void send(silent);
       return;
@@ -391,7 +392,7 @@ export const Composer = forwardRef<
       onStep(e.key === "ArrowDown" ? 1 : -1);
       return;
     }
-    if (e.key === "Enter" && (plain || silent || (e.metaKey && !e.shiftKey))) {
+    if (e.key === "Enter" && (plain || silent || ((isWindows ? e.ctrlKey : e.metaKey) && !e.shiftKey))) {
       e.preventDefault();
       void send(silent);
       return;

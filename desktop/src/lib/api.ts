@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { QueryClient, queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { translateTarget } from "./translate";
+import { isWindows } from "./platform";
 import { setUi } from "./ui";
 import type { ViewerPayload } from "./viewer";
 import type {
@@ -316,7 +317,8 @@ export function useBackendEvents() {
   }, []);
 }
 
-const MEDIA = "media://localhost";
+// Tauri serves custom schemes as `http://<scheme>.localhost` on Windows (WebView2).
+const MEDIA = isWindows ? "http://media.localhost" : "media://localhost";
 
 export const mediaUrl = {
   avatar: (mid: string, picture?: string | null, local?: string | null) =>

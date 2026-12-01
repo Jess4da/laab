@@ -314,17 +314,17 @@ pub fn open(app: &AppHandle, focus: Option<&str>) -> tauri::Result<()> {
         let _ = w.unminimize();
         w.set_focus()?;
     } else {
-        WebviewWindowBuilder::new(
+        let builder = WebviewWindowBuilder::new(
             app,
             WINDOW,
             WebviewUrl::App("index.html#/liff-devtools".into()),
         )
         .title("LIFF DevTools")
         .inner_size(960.0, 620.0)
-        .min_inner_size(640.0, 360.0)
-        .title_bar_style(tauri::TitleBarStyle::Overlay)
-        .hidden_title(true)
-        .build()?;
+        .min_inner_size(640.0, 360.0);
+        #[cfg(target_os = "macos")]
+        let builder = builder.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+        builder.build()?;
     }
     if let Some(label) = focus {
         let _ = app.emit_to(WINDOW, "liff-dev-focus", label);

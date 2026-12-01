@@ -234,7 +234,42 @@ fn post(
     });
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Windows: a toast; clicking it opens its chat.
+#[cfg(windows)]
+fn post(
+    app: tauri::AppHandle,
+    title: String,
+    subtitle: Option<String>,
+    text: String,
+    chat_id: String,
+) {
+    use tauri_winrt_notification::Toast;
+    std::thread::spawn(move || {
+        // ponytail: PowerShell's AUMID until an installer registers LAAB's own.
+        let mut toast = Toast::new(Toast::POWERSHELL_APP_ID).title(&title);
+        if let Some(s) = &subtitle {
+            toast = toast.text1(s).text2(&text);
+        } else {
+            toast = toast.text1(&text);
+        }
+        let result = toast
+            .on_activated(move |_| {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.unminimize();
+                    let _ = w.show();
+                    let _ = w.set_focus();
+                }
+                let _ = app.emit("open-chat", serde_json::json!({ "chatId": chat_id }));
+                Ok(())
+            })
+            .show();
+        if let Err(e) = result {
+            tracing::warn!("toast: {e}");
+        }
+    });
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn post(
     _app: tauri::AppHandle,
     _title: String,

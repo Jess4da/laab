@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* `win:` applies only where Windows is the platform; `data-platform` is set
+   in `main.tsx`. */
+@custom-variant win (&:where([data-platform=windows], [data-platform=windows] *));
+
 /* LINE for Mac palette. Dark values are sampled from the real app; light values
    follow LINE's light theme. */
 @theme {
@@ -70,6 +74,11 @@
   }
 }
 
+/* Windows: Segoe UI instead of the Mac fonts; overrides the theme variable. */
+[data-platform=windows] {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Leelawadee UI", Tahoma, sans-serif;
+}
+
 :root {
   color-scheme: light dark;
   font-family: var(--font-sans);
@@ -102,7 +111,8 @@ body,
   cursor: text;
 }
 
-/* The overlay title bar leaves the traffic lights over the rail. */
+/* On macOS the overlay title bar leaves the traffic lights over the rail; on
+   Windows the native title bar drags, and these regions are inert. */
 .drag {
   -webkit-app-region: drag;
 }
