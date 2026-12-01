@@ -301,11 +301,8 @@ fn badge_unread(c: &crate::model::Chat) -> i64 {
     }
 }
 
-/// The Dock badge is the sum of unread counts, "99+" above 99.
+/// The Dock badge and tray tooltip show the sum of unread counts, "99+" above 99.
 pub fn update_badge(state: &AppState) {
-    if state.demo {
-        return;
-    }
     let total: i64 = state
         .store()
         .chats()
@@ -316,6 +313,10 @@ pub fn update_badge(state: &AppState) {
         n if n > 99 => Some("99+".to_string()),
         n => Some(n.to_string()),
     };
+    crate::tray::set_unread(&state.app, label.as_deref());
+    if state.demo {
+        return;
+    }
     if let Some(w) = state.app.get_webview_window("main") {
         #[cfg(target_os = "macos")]
         let _ = w.set_badge_label(label);

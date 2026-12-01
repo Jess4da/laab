@@ -36,6 +36,7 @@ mod stickers;
 mod store;
 mod stream;
 mod traffic_lights;
+mod tray;
 mod usage;
 mod vault;
 
@@ -70,14 +71,29 @@ fn open_deep_link(app: &tauri::AppHandle, url: &str) {
 
 /// Bring the main window forward on a chat, scrolled to `message` if given.
 pub(crate) fn show_in_main(app: &tauri::AppHandle, chat: &str, message: Option<&str>) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    show_main(app);
     let _ = app.emit(
         "open-chat",
         serde_json::json!({ "chatId": chat, "messageId": message }),
     );
+}
+
+/// Set once LAAB is really quitting, so closing the main window then is not
+/// turned into hiding it.
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Bring the main window back: from the tray, the Dock, a second launch.
+pub(crate) fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+pub(crate) fn quit(app: &tauri::AppHandle) {
+    QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
+    app.exit(0);
 }
 
 /// Set when the database couldn't be opened and was moved aside, to report
@@ -160,11 +176,7 @@ pub fn run() {
     // the running one instead. Must be the first plugin.
     #[cfg(windows)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.unminimize();
-            let _ = w.show();
-            let _ = w.set_focus();
-        }
+        show_main(app);
     }));
     builder
         .plugin(tauri_plugin_deep_link::init())
@@ -173,9 +185,19 @@ pub fn run() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--hidden"]),
+        ))
         .plugin(
             tauri_plugin_window_state::Builder::new()
                 .with_denylist(&[])
+                // Quitting from the tray with the window hidden must not make
+                // every later launch start hidden.
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        .difference(tauri_plugin_window_state::StateFlags::VISIBLE),
+                )
                 .build(),
         )
         .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
@@ -225,7 +247,17 @@ pub fn run() {
                 cache::startup(state.clone());
                 let s = state.clone();
                 tauri::async_runtime::spawn(async move { line::start(s).await });
-                notify::update_badge(&state);
+            }
+
+            if let Err(e) = tray::create(app.handle()) {
+                tracing::warn!("tray icon: {e}");
+            }
+            notify::update_badge(&state);
+            // `--hidden` comes from start at login; without a tray the window
+            // would be unreachable, so show it anyway.
+            let hidden = std::env::args().any(|a| a == "--hidden");
+            if !hidden || app.tray_by_id(tray::ID).is_none() {
+                show_main(app.handle());
             }
 
             use tauri_plugin_deep_link::DeepLinkExt;
@@ -250,6 +282,15 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if window.label() != "main" {
+                return;
+            }
+            // Closing the main window hides it to the tray; quit from the tray.
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && !QUITTING.load(std::sync::atomic::Ordering::Relaxed)
+                && window.app_handle().tray_by_id(tray::ID).is_some()
+            {
+                api.prevent_close();
+                let _ = window.hide();
                 return;
             }
             if let WindowEvent::Resized(_) = event {
@@ -388,6 +429,8 @@ pub fn run() {
             commands::show_message,
             commands::older_messages,
             commands::quit,
+            commands::autostart,
+            commands::set_autostart,
             commands::note_detail,
             commands::add_comment,
             commands::mcp_settings,
@@ -405,10 +448,11 @@ pub fn run() {
                 has_visible_windows: false,
                 ..
             } = event
-                && let Some(w) = app.get_webview_window("main")
             {
-                let _ = w.show();
-                let _ = w.set_focus();
+                show_main(app);
+            }
+            if let RunEvent::ExitRequested { .. } = event {
+                QUITTING.store(true, std::sync::atomic::Ordering::Relaxed);
             }
             if let RunEvent::Exit = event {
                 cache::clear_open_copies();

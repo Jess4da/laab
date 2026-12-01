@@ -52,6 +52,7 @@ export function Rail() {
   const sync = () => api.refresh(true).catch((e) => notice(errorText(e)));
   const [menuOpen, setMenuOpen] = useState(false);
   const { data: analytics } = useQuery(q.analytics);
+  const { data: autostart } = useQuery(q.autostart);
   const { data: cacheBytes } = useQuery({ queryKey: ["cache-size"], queryFn: api.cacheSize, enabled: menuOpen, staleTime: 0 });
   const clearCache = () =>
     setUi({
@@ -129,6 +130,19 @@ export function Rail() {
                   ส่งสถิติการใช้งาน
                 </Menu.CheckboxItem>
               )}
+              <Menu.CheckboxItem
+                className={itemClass}
+                checked={!!autostart}
+                onCheckedChange={(v) =>
+                  api
+                    .setAutostart(v)
+                    .then(() => queryClient.invalidateQueries({ queryKey: ["autostart"] }))
+                    .catch((e) => notice(errorText(e)))
+                }
+              >
+                <span className="w-4 text-center">{autostart ? "✓" : ""}</span>
+                เปิด LAAB เมื่อเข้าสู่ระบบ
+              </Menu.CheckboxItem>
               <Menu.Item className={itemClass} onClick={() => setUi({ sheet: { kind: "mcp" } })}>
                 MCP (ให้ AI ใช้ LAAB)…
               </Menu.Item>
