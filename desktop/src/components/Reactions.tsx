@@ -131,6 +131,13 @@ export function ReactButton({
             <div className="grid h-full place-items-center">
               <Spinner size={16} />
             </div>
+          ) : error ? (
+            <div className="flex h-full flex-col items-center justify-center gap-1.5 text-[12px] text-secondary">
+              โหลดไม่ได้
+              <button className="rounded-md bg-field px-2 py-0.5 text-primary" onClick={() => refetch()}>
+                ลองอีกครั้ง
+              </button>
+            </div>
           ) : (
             <div className={shelfGrid}>
               {emojis.map((e) => {
