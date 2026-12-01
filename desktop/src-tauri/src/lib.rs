@@ -328,6 +328,8 @@ pub fn run() {
             commands::send_emoji,
             commands::stickers,
             commands::sticker_pack,
+            commands::emoji_packs,
+            commands::emoji_pack,
             commands::send_files,
             commands::dropped_files,
             commands::send_image_bytes,
