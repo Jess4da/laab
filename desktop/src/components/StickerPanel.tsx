@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, errorText, mediaUrl, q, queryClient } from "../lib/api";
 import basicEmoji from "../lib/basicEmoji.json";
+import { FREE_PACK, emojiRef } from "../lib/emoji";
 import type { Sticker } from "../lib/types";
 import { notice } from "../lib/ui";
 import { ClockIcon, CloseIcon } from "./Icons";
@@ -76,7 +77,7 @@ function EmojiPicker({ chatId }: { chatId: string }) {
     sending.current = true;
     setPending(id);
     try {
-      await api.sendEmoji(chatId, id);
+      await api.sendEmoji(chatId, emojiRef(FREE_PACK, FREE_PACK.emojis.find((e) => e.id === id) ?? { id, name: "" }));
       setRecent(rememberRecent(id));
     } catch (e) {
       notice(`ส่งอิโมจิไม่สำเร็จ: ${errorText(e)} กรุณาลองอีกครั้ง`);
