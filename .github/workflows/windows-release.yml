@@ -51,8 +51,9 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          # Git checks the scripts out with CRLF on Windows; bash needs LF.
-          sed -i 's/\r$//' scripts/bump-version.sh
+          # Git checks files out with CRLF on Windows; bash and Git Bash's perl
+          # need LF to match lines in the script and Cargo.lock.
+          sed -i 's/\r$//' scripts/bump-version.sh desktop/src-tauri/Cargo.lock
           ./scripts/bump-version.sh "$version"
 
       - uses: pnpm/action-setup@v4
