@@ -4,7 +4,6 @@ import loveArt from "../assets/reactions/LOVE.png";
 import niceArt from "../assets/reactions/NICE.png";
 import omgArt from "../assets/reactions/OMG.png";
 import sadArt from "../assets/reactions/SAD.png";
-import basicEmoji from "./basicEmoji.json";
 import type { Reaction, ReactionName } from "./types";
 
 export type PredefinedReaction = "NICE" | "LOVE" | "FUN" | "AMAZING" | "SAD" | "OMG";
@@ -23,15 +22,6 @@ export const REACTIONS: { name: PredefinedReaction; emoji: string; art: string }
 /** Bundled LINE art for a predefined reaction, or null. */
 export const predefinedArt = (r: ReactionName) => REACTIONS.find((x) => x.name === r)?.art ?? null;
 
-export const REACTION_PACK_ID = basicEmoji.productId;
-export const REACTION_PACK_COUNT = basicEmoji.count;
-export const reactionPackIds = Array.from({ length: REACTION_PACK_COUNT }, (_, i) =>
-  String(i + 1).padStart(3, "0"),
-);
-
-export const packTabUrl = () =>
-  `https://stickershop.line-scdn.net/sticonshop/v1/sticon/${REACTION_PACK_ID}/android/tab_on.png`;
-
 export const emojiFor = (r: ReactionName) => REACTIONS.find((x) => x.name === r)?.emoji ?? "✨";
 
 /** `PAID:<productId>:<emojiId>:<version>:<1|0 animated>` */
@@ -43,8 +33,6 @@ export function paidReaction(
 ): ReactionName {
   return `PAID:${productId}:${emojiId}:${version}:${animated ? "1" : "0"}`;
 }
-
-export const packReaction = (emojiId: string) => paidReaction(REACTION_PACK_ID, emojiId);
 
 /** The LINE emoji of a paid reaction, or null. */
 export function paidEmoji(
